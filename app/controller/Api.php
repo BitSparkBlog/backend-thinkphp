@@ -266,6 +266,7 @@ class Api extends BaseController
                 return [
                     'sponsorTiers' => $this->simple('sponsor_tier'),
                     'sponsorRecords' => $this->simple('sponsor_record'),
+                    'brandPartners' => $this->simple('brand_partner'),
                 ];
         }
         return null;
