@@ -164,6 +164,7 @@ class Api extends BaseController
                     'articleList' => $this->articleRows(),
                     'cateList' => $this->cateTree($this->rows('cate')),
                     'tagList' => $this->tagList(),
+                    'friendList' => $this->simple('link'),
                 ];
             case 'article':
                 return ['articleList' => $this->articleRows(), 'commentList' => $this->comments()];
