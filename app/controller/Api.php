@@ -18,6 +18,7 @@ class Api extends BaseController
         'logo-dark' => 'logo-dark',
         'favicon' => 'favicon',
         'slide' => 'slide',
+        'social' => 'social',
     ];
 
     private const PROFILE_KEYS = [
@@ -546,11 +547,17 @@ class Api extends BaseController
                 if ($name === '') {
                     continue;
                 }
-                $social[] = [
+                $item = [
                     'name' => $name,
                     'url' => trim((string) ($entry['url'] ?? '')),
                     'icon' => trim((string) ($entry['icon'] ?? '')),
                 ];
+                // 图片类型：用上传图代替图标；缺省 link 保持旧配置结构不变
+                if (($entry['type'] ?? 'link') === 'image') {
+                    $item['type'] = 'image';
+                    $item['image'] = trim((string) ($entry['image'] ?? ''));
+                }
+                $social[] = $item;
             }
             $current['social'] = $social;
         }
