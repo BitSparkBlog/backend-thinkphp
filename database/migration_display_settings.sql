@@ -10,6 +10,13 @@ SET `value` = JSON_SET(
 )
 WHERE `name` = 'theme';
 
+-- 修复：旧库无 transition 字段时，设置页曾误显示为关并写回 false，导致日月过渡动画被跳过。
+-- 这里把误写的 false 恢复为默认开启；如需关闭动画，可在后台「显示设置」手动关闭并保存。
+UPDATE `bs_config`
+SET `value` = JSON_SET(`value`, '$.transition', TRUE)
+WHERE `name` = 'theme'
+  AND JSON_EXTRACT(`value`, '$.transition') = FALSE;
+
 -- 补齐「网站设置」的站点地址（友链页本站信息使用），不覆盖已有值
 UPDATE `bs_config`
 SET `value` = JSON_SET(`value`, '$.siteUrl', COALESCE(JSON_EXTRACT(`value`, '$.siteUrl'), 'https://bitspark.dev'))

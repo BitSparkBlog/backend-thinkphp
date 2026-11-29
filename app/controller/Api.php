@@ -1360,7 +1360,7 @@ class Api extends BaseController
                 'key' => 'display', 'label' => '显示设置', 'en' => 'DISPLAY',
                 'items' => [
                     ['key' => 'dark', 'label' => '默认深色主题', 'type' => 'switch', 'value' => (bool) ($theme['dark'] ?? false)],
-                    ['key' => 'themeTransition', 'label' => '主题切换过渡', 'type' => 'switch', 'value' => (bool) ($theme['transition'] ?? false)],
+                    ['key' => 'themeTransition', 'label' => '主题切换过渡', 'type' => 'switch', 'value' => (bool) ($theme['transition'] ?? true)],
                     ['key' => 'fullImage', 'label' => '首页轮播全屏', 'type' => 'switch', 'value' => (bool) ($theme['fullImage'] ?? false)],
                     ['key' => 'pageSize', 'label' => '每页文章数', 'type' => 'number', 'value' => (int) ($theme['pageSize'] ?? 0)],
                 ],
