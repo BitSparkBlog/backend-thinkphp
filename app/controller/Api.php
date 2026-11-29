@@ -357,6 +357,51 @@ class Api extends BaseController
         ]);
     }
 
+    /** 保存网站设置：标题 / 副标题 / SEO 描述 / 关键词 / ICP 备案号 */
+    public function saveSite()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $current = $this->configs()['web_config'] ?? [];
+        $result = [];
+        foreach (['title', 'subtitle', 'seoDescription', 'keywords'] as $key) {
+            if (array_key_exists($key, $payload)) {
+                $current[$key] = trim((string) $payload[$key]);
+            }
+            $result[$key] = $current[$key] ?? '';
+        }
+
+        // ICP 备案号落在 beian 数组首项，保持前台页脚渲染结构不变
+        if (array_key_exists('icp', $payload)) {
+            $beian = $current['beian'] ?? [];
+            if (!is_array($beian)) {
+                $beian = [];
+            }
+            if (!isset($beian[0]) || !is_array($beian[0])) {
+                $beian[0] = [
+                    'type' => 'icp',
+                    'url' => 'https://beian.miit.gov.cn/',
+                    'title' => '工业和信息化部政务服务平台',
+                ];
+            }
+            $beian[0]['label'] = trim((string) $payload['icp']);
+            $current['beian'] = $beian;
+            $result['icp'] = $beian[0]['label'];
+        }
+
+        Db::name('config')->where('name', 'web_config')->update([
+            'value' => json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+
+        return $this->ok($result);
+    }
+
     public function saveProfile()
     {
         $auth = (string) $this->request->header('Authorization', '');
@@ -1089,14 +1134,6 @@ class Api extends BaseController
         $theme = $configs['theme'] ?? [];
         return [
             [
-                'key' => 'basic', 'label' => '基础配置', 'en' => 'BASIC',
-                'items' => [
-                    ['key' => 'siteName', 'label' => '站点名称', 'type' => 'text', 'value' => $webConfig['title'] ?? ''],
-                    ['key' => 'siteDesc', 'label' => '站点描述', 'type' => 'text', 'value' => $webConfig['subtitle'] ?? ''],
-                    ['key' => 'icp', 'label' => 'ICP 备案号', 'type' => 'text', 'value' => $webConfig['beian'][0]['label'] ?? ''],
-                ],
-            ],
-            [
                 'key' => 'display', 'label' => '显示设置', 'en' => 'DISPLAY',
                 'items' => [
                     ['key' => 'dark', 'label' => '默认深色主题', 'type' => 'switch', 'value' => (bool) ($theme['dark'] ?? false)],
@@ -1146,9 +1183,6 @@ class Api extends BaseController
             if (isset($profile[$key])) {
                 $webConfig[$key] = $profile[$key];
             }
-        }
-        if (isset($profile['signature'])) {
-            $webConfig['subtitle'] = $profile['signature'];
         }
         if (isset($profile['name']) && isset($about['infoOne'])) {
             $about['infoOne']['name'] = $profile['name'];
