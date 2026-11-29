@@ -1,0 +1,531 @@
+<?php
+declare (strict_types = 1);
+
+namespace app\controller;
+
+use app\BaseController;
+use think\facade\Db;
+
+class Api extends BaseController
+{
+    private const RESOURCES = [
+        'admin_user', 'article', 'cate', 'tag', 'comment', 'wall', 'echo', 'record',
+        'record_comment', 'album', 'photo', 'link', 'sponsor_tier', 'sponsor_record',
+        'brand_partner', 'footprint', 'milestone', 'equipment', 'rss', 'config',
+        'about_section', 'resume',
+    ];
+
+    private const JSON_FIELDS = [
+        'article' => ['config'],
+        'record' => ['images'],
+        'footprint' => ['images'],
+        'milestone' => ['images'],
+        'sponsor_tier' => ['rights'],
+        'config' => ['value'],
+        'about_section' => ['value'],
+        'resume' => ['value'],
+    ];
+
+    private const NO_SOFT_DELETE = [
+        'article_cate', 'article_tag', 'config', 'about_section', 'resume',
+    ];
+
+    private const ORDERS = [
+        'article' => 'create_time desc',
+        'cate' => 'sort asc',
+        'tag' => 'article_count desc',
+        'comment' => 'create_time desc',
+        'wall' => 'create_time desc',
+        'echo' => 'create_time desc',
+        'record' => 'create_time desc',
+        'record_comment' => 'create_time asc',
+        'album' => 'sort asc',
+        'photo' => 'sort asc',
+        'link' => 'sort asc',
+        'sponsor_tier' => 'sort asc',
+        'sponsor_record' => 'time desc',
+        'brand_partner' => 'sort asc',
+        'footprint' => 'create_time desc',
+        'milestone' => 'date desc',
+        'equipment' => 'sort asc',
+        'rss' => 'create_time desc',
+    ];
+
+    public function bootstrap()
+    {
+        $configs = $this->configs();
+        $cateRows = $this->rows('cate');
+        $tagRows = $this->rows('tag');
+        $cateMap = array_column($cateRows, null, 'id');
+        $tagMap = array_column($tagRows, null, 'id');
+        $articleList = $this->articles($cateMap, $tagMap);
+        $commentList = $this->comments();
+        $recordList = $this->records();
+        $albumList = $this->albums();
+        $about = $this->about();
+        $resumeData = $this->resume();
+
+        $data = [
+            'webConfig' => $configs['web_config'] ?? [],
+            'statis' => $configs['statis'] ?? [],
+            'siteStartDate' => $configs['site_start_date'] ?? '',
+            'typedWords' => $configs['typed_words'] ?? [],
+            'emojiBag' => $configs['emoji_bag'] ?? [],
+            'swiper' => $configs['swiper'] ?? [],
+            'theme' => $configs['theme'] ?? [],
+            'cateList' => $this->cateTree($cateRows),
+            'tagList' => array_values(array_map(fn($t) => $this->mapTag($t), $tagRows)),
+            'articleList' => $articleList,
+            'commentList' => $commentList,
+            'wallList' => $this->simple('wall'),
+            'echoList' => $this->echoes(),
+            'recordList' => $recordList,
+            'friendList' => $this->simple('link'),
+            'sponsorTiers' => $this->simple('sponsor_tier'),
+            'sponsorRecords' => $this->simple('sponsor_record'),
+            'brandPartners' => $this->simple('brand_partner'),
+            'footprintList' => $this->simple('footprint'),
+            'milestoneList' => $this->simple('milestone'),
+            'equipmentList' => $this->simple('equipment'),
+            'rssList' => $this->simple('rss'),
+            'albumList' => $albumList,
+            'resumeData' => $resumeData,
+            'about' => $about,
+            'admin' => $this->adminData(
+                $articleList,
+                $commentList,
+                $cateRows,
+                $tagRows,
+                $recordList,
+                $albumList,
+                $configs
+            ),
+        ];
+
+        return $this->ok($data);
+    }
+
+    public function resource(string $name)
+    {
+        if (!in_array($name, self::RESOURCES, true)) {
+            return $this->fail('未知资源', 404);
+        }
+        return $this->ok($this->rows($name));
+    }
+
+    public function item(string $name, string $id)
+    {
+        if (!in_array($name, self::RESOURCES, true)) {
+            return $this->fail('未知资源', 404);
+        }
+        $row = Db::name($name)->where('id', $id)->find();
+        if (!$row) {
+            return $this->fail('记录不存在', 404);
+        }
+        return $this->ok($this->decodeJson($name, $row->toArray()));
+    }
+
+    private function ok(array $data, int $status = 200)
+    {
+        return json(['code' => 0, 'message' => 'ok', 'data' => $data], $status);
+    }
+
+    private function fail(string $message, int $status = 400)
+    {
+        return json(['code' => $status, 'message' => $message, 'data' => null], $status);
+    }
+
+    private function rows(string $table, string $order = ''): array
+    {
+        $query = Db::name($table);
+        if (!in_array($table, self::NO_SOFT_DELETE, true)) {
+            $query->whereNull('delete_time');
+        }
+        $order = $order ?: (self::ORDERS[$table] ?? '');
+        if ($order !== '') {
+            $query->order($order);
+        }
+        $list = $query->select()->toArray();
+        return array_map(fn($row) => $this->decodeJson($table, $row), $list);
+    }
+
+    private function decodeJson(string $table, array $row): array
+    {
+        foreach (self::JSON_FIELDS[$table] ?? [] as $field) {
+            if (!isset($row[$field])) {
+                continue;
+            }
+            $decoded = is_string($row[$field]) ? json_decode($row[$field], true) : $row[$field];
+            $row[$field] = $decoded ?? (in_array($field, ['config', 'value'], true) ? new \stdClass() : []);
+        }
+        return $row;
+    }
+
+    private function configs(): array
+    {
+        $raw = Db::name('config')->column('value', 'name');
+        $result = [];
+        foreach ($raw as $name => $value) {
+            $decoded = json_decode($value, true);
+            $result[$name] = $decoded;
+        }
+        return $result;
+    }
+
+    private function camel(array $row): array
+    {
+        $result = [];
+        foreach ($row as $key => $value) {
+            $camel = preg_replace_callback('/_([a-zA-Z0-9])/', fn($m) => strtoupper($m[1]), $key);
+            $result[$camel] = $value;
+        }
+        return $result;
+    }
+
+    private function mapCate(array $row): array
+    {
+        return [
+            'id' => $row['id'],
+            'name' => $row['name'],
+            'url' => $row['url'],
+            'icon' => $row['icon'],
+            'description' => $row['description'],
+            'articleCount' => (int) $row['article_count'],
+            'order' => (int) $row['sort'],
+        ];
+    }
+
+    private function mapTag(array $row): array
+    {
+        return [
+            'id' => $row['id'],
+            'name' => $row['name'],
+            'color' => $row['color'],
+            'articleCount' => (int) $row['article_count'],
+        ];
+    }
+
+    private function cateTree(array $rows): array
+    {
+        $items = array_map(fn($row) => $this->mapCate($row), $rows);
+        $top = [];
+        foreach ($items as $item) {
+            $top[$item['id']] = $item;
+        }
+        foreach ($rows as $row) {
+            if (!empty($row['parent_id']) && isset($top[$row['parent_id']])) {
+                $top[$row['parent_id']]['children'][] = $top[$row['id']];
+                unset($top[$row['id']]);
+            }
+        }
+        return array_values($top);
+    }
+
+    private function articles(array $cateMap, array $tagMap): array
+    {
+        $cateLinks = Db::name('article_cate')->select()->toArray();
+        $tagLinks = Db::name('article_tag')->select()->toArray();
+        $catesByArticle = [];
+        $tagsByArticle = [];
+        foreach ($cateLinks as $link) {
+            $catesByArticle[$link['article_id']][] = $link['cate_id'];
+        }
+        foreach ($tagLinks as $link) {
+            $tagsByArticle[$link['article_id']][] = $link['tag_id'];
+        }
+
+        $list = [];
+        foreach ($this->rows('article') as $row) {
+            $item = $this->camel($row);
+            $item['cateList'] = [];
+            foreach ($catesByArticle[$row['id']] ?? [] as $cateId) {
+                if (isset($cateMap[$cateId])) {
+                    $item['cateList'][] = $this->mapCate($cateMap[$cateId]);
+                }
+            }
+            $item['tagList'] = [];
+            foreach ($tagsByArticle[$row['id']] ?? [] as $tagId) {
+                if (isset($tagMap[$tagId])) {
+                    $item['tagList'][] = $this->mapTag($tagMap[$tagId]);
+                }
+            }
+            $list[] = $item;
+        }
+        return $list;
+    }
+
+    private function comments(): array
+    {
+        $items = array_map(fn($row) => $this->camel($row), $this->rows('comment'));
+        $byParent = [];
+        foreach ($items as $item) {
+            $byParent[$item['parentId'] ?: ''][] = $item;
+        }
+        foreach ($items as &$item) {
+            $item['children'] = $byParent[$item['id']] ?? [];
+        }
+        unset($item);
+        return array_values(array_filter($items, fn($item) => !$item['parentId']));
+    }
+
+    private function records(): array
+    {
+        $commentRows = $this->rows('record_comment');
+        $byRecord = [];
+        foreach ($commentRows as $row) {
+            $byRecord[$row['record_id']][] = $this->camel($row);
+        }
+        $list = [];
+        foreach ($this->rows('record') as $row) {
+            $item = $this->camel($row);
+            $item['comments'] = $byRecord[$row['id']] ?? [];
+            $list[] = $item;
+        }
+        return $list;
+    }
+
+    private function albums(): array
+    {
+        $photoRows = $this->rows('photo');
+        $byAlbum = [];
+        foreach ($photoRows as $row) {
+            $byAlbum[$row['album_id']][] = $this->camel($row);
+        }
+        $list = [];
+        foreach ($this->rows('album') as $row) {
+            $item = $this->camel($row);
+            $item['photos'] = $byAlbum[$row['id']] ?? [];
+            $list[] = $item;
+        }
+        return $list;
+    }
+
+    private function simple(string $table): array
+    {
+        return array_map(fn($row) => $this->camel($row), $this->rows($table));
+    }
+
+    private function echoes(): array
+    {
+        return array_map(fn($row) => $this->camel($row), $this->rows('echo'));
+    }
+
+    private function about(): array
+    {
+        $map = [
+            'info_one' => 'infoOne',
+            'info_two' => 'infoTwo',
+            'character' => 'characterList',
+            'mbti' => 'mbti',
+            'goals' => 'goalList',
+            'technology' => 'technologyList',
+            'projects' => 'projectList',
+            'map_markers' => 'mapMarkers',
+        ];
+        $result = [];
+        foreach ($this->rows('about_section') as $row) {
+            if (isset($map[$row['section']])) {
+                $result[$map[$row['section']]] = $row['value'];
+            }
+        }
+        return $result;
+    }
+
+    private function resume(): array
+    {
+        $map = [
+            'personal_info' => 'personalInfo',
+            'advantages' => 'advantages',
+            'skills' => 'skills',
+            'work' => 'workExperience',
+            'projects' => 'projects',
+            'education' => 'education',
+            'links' => 'links',
+        ];
+        $result = [];
+        foreach ($this->rows('resume') as $row) {
+            if (isset($map[$row['section']])) {
+                $result[$map[$row['section']]] = $row['value'];
+            }
+        }
+        return $result;
+    }
+
+    private function adminData(array $articles, array $comments, array $cateRows, array $tagRows, array $recordList, array $albumList, array $configs): array
+    {
+        $views = array_sum(array_column($articles, 'readCount'));
+        $statRows = [
+            ['key' => 'articles', 'label' => '文章总数', 'value' => count($articles), 'delta' => '', 'unit' => '篇', 'icon' => 'ri-file-list-3-line'],
+            ['key' => 'comments', 'label' => '评论总数', 'value' => count($comments), 'delta' => '', 'unit' => '条', 'icon' => 'ri-chat-3-line'],
+            ['key' => 'views', 'label' => '累计浏览', 'value' => $views, 'delta' => '', 'unit' => '', 'icon' => 'ri-eye-line'],
+            ['key' => 'messages', 'label' => '留言总数', 'value' => count($this->rows('wall')), 'delta' => '', 'unit' => '条', 'icon' => 'ri-message-3-line'],
+        ];
+
+        $monthly = [];
+        foreach ($articles as $article) {
+            $month = substr($article['createTime'], 0, 7);
+            if (!isset($monthly[$month])) {
+                $monthly[$month] = ['views' => 0, 'visits' => 0];
+            }
+            $monthly[$month]['views'] += (int) ($article['readCount'] ?? 0);
+        }
+        $trend = [];
+        for ($i = 11; $i >= 0; $i--) {
+            $month = date('Y-m', strtotime("-$i month"));
+            $trend[] = [
+                'month' => substr($month, 5),
+                'views' => $monthly[$month]['views'] ?? 0,
+                'visits' => $monthly[$month]['visits'] ?? 0,
+            ];
+        }
+
+        $articleTitles = array_column($articles, 'title', 'id');
+        $adminArticles = array_map(function ($article) {
+            return [
+                'id' => $article['id'],
+                'title' => $article['title'],
+                'category' => $article['cateList'][0]['name'] ?? '',
+                'tags' => array_column($article['tagList'], 'name'),
+                'author' => $article['author'] ?? '',
+                'status' => $article['status'],
+                'views' => (int) ($article['readCount'] ?? 0),
+                'likes' => (int) ($article['likeCount'] ?? 0),
+                'comments' => (int) ($article['commentCount'] ?? 0),
+                'date' => substr($article['createTime'], 0, 10),
+                'top' => !empty($article['isTop']),
+            ];
+        }, $articles);
+
+        $adminComments = [];
+        foreach ($this->flattenComments($comments) as $comment) {
+            $adminComments[] = [
+                'id' => $comment['id'],
+                'author' => $comment['nickname'],
+                'article' => $articleTitles[$comment['articleId']] ?? '',
+                'content' => $comment['content'],
+                'date' => $comment['createTime'],
+                'status' => $comment['status'],
+                'ip' => $comment['address'] ?? '',
+            ];
+        }
+
+        $adminMessages = array_map(fn($wall) => [
+            'id' => $wall['id'],
+            'name' => $wall['name'],
+            'content' => $wall['content'],
+            'date' => $wall['createTime'],
+            'status' => 'approved',
+        ], $this->simple('wall'));
+
+        $adminCategories = array_map(fn($cate) => [
+            'id' => $cate['id'],
+            'name' => $cate['name'],
+            'slug' => $cate['url'],
+            'desc' => $cate['description'],
+            'count' => $cate['articleCount'],
+            'status' => 'active',
+        ], array_map(fn($row) => $this->mapCate($row), $cateRows));
+
+        $adminTags = array_map(fn($tag) => [
+            'id' => $tag['id'],
+            'name' => $tag['name'],
+            'slug' => $tag['name'],
+            'count' => $tag['articleCount'],
+            'heat' => $tag['articleCount'],
+        ], array_map(fn($row) => $this->mapTag($row), $tagRows));
+
+        $adminAlbums = array_map(fn($album) => [
+            'id' => $album['id'],
+            'name' => $album['name'],
+            'desc' => $album['description'],
+            'cover' => $album['cover'],
+            'photos' => count($album['photos']),
+            'date' => substr($album['createTime'], 0, 10),
+            'status' => 'active',
+        ], $albumList);
+
+        $adminLinks = array_map(fn($link) => [
+            'id' => $link['id'],
+            'name' => $link['name'],
+            'url' => $link['url'],
+            'desc' => $link['description'],
+            'status' => $link['status'] ? 'approved' : 'pending',
+            'date' => substr($link['createTime'], 0, 10),
+        ], $this->simple('link'));
+
+        $activities = [];
+        foreach (array_slice($articles, 0, 3) as $article) {
+            $activities[] = ['id' => $article['id'], 'type' => 'article', 'action' => '发布文章', 'target' => $article['title'], 'time' => $article['createTime']];
+        }
+        foreach (array_slice($adminComments, 0, 3) as $comment) {
+            $activities[] = ['id' => $comment['id'], 'type' => 'comment', 'action' => '新评论', 'target' => $comment['author'] . ' · ' . $comment['article'], 'time' => $comment['date']];
+        }
+        foreach (array_slice($adminMessages, 0, 2) as $message) {
+            $activities[] = ['id' => $message['id'], 'type' => 'message', 'action' => '新留言', 'target' => $message['name'] . ' · ' . $message['content'], 'time' => $message['date']];
+        }
+
+        $webConfig = $configs['web_config'] ?? [];
+        $theme = $configs['theme'] ?? [];
+        $adminSettings = [
+            [
+                'key' => 'basic', 'label' => '基础配置', 'en' => 'BASIC',
+                'items' => [
+                    ['key' => 'siteName', 'label' => '站点名称', 'type' => 'text', 'value' => $webConfig['title'] ?? ''],
+                    ['key' => 'siteDesc', 'label' => '站点描述', 'type' => 'text', 'value' => $webConfig['subtitle'] ?? ''],
+                    ['key' => 'author', 'label' => '作者', 'type' => 'text', 'value' => $webConfig['name'] ?? ''],
+                    ['key' => 'icp', 'label' => 'ICP 备案号', 'type' => 'text', 'value' => $webConfig['beian'][0]['label'] ?? ''],
+                ],
+            ],
+            [
+                'key' => 'display', 'label' => '显示设置', 'en' => 'DISPLAY',
+                'items' => [
+                    ['key' => 'dark', 'label' => '默认深色主题', 'type' => 'switch', 'value' => (bool) ($theme['dark'] ?? false)],
+                    ['key' => 'themeTransition', 'label' => '主题切换过渡', 'type' => 'switch', 'value' => (bool) ($theme['transition'] ?? false)],
+                    ['key' => 'fullImage', 'label' => '首页轮播全屏', 'type' => 'switch', 'value' => (bool) ($theme['fullImage'] ?? false)],
+                    ['key' => 'pageSize', 'label' => '每页文章数', 'type' => 'number', 'value' => (int) ($theme['pageSize'] ?? 0)],
+                ],
+            ],
+            [
+                'key' => 'interaction', 'label' => '互动设置', 'en' => 'INTERACTION',
+                'items' => array_map(fn($item) => [
+                    'key' => $item['key'], 'label' => $item['label'], 'type' => $item['type'], 'value' => $item['value'],
+                ], $configs['interaction'] ?? []),
+            ],
+            [
+                'key' => 'footer', 'label' => '页脚信息', 'en' => 'FOOTER',
+                'items' => [
+                    ['key' => 'copyright', 'label' => '版权信息', 'type' => 'text', 'value' => $webConfig['footer'] ?? ''],
+                    ['key' => 'github', 'label' => 'GitHub', 'type' => 'text', 'value' => $webConfig['social'][0]['url'] ?? ''],
+                    ['key' => 'powered', 'label' => '技术支持', 'type' => 'text', 'value' => $webConfig['powered'] ?? ''],
+                ],
+            ],
+        ];
+
+        return [
+            'adminStats' => $statRows,
+            'trafficTrend' => $trend,
+            'categoryDistribution' => array_map(fn($cate) => ['name' => $cate['name'], 'value' => (int) $cate['article_count']], $cateRows),
+            'adminArticles' => $adminArticles,
+            'adminCategories' => $adminCategories,
+            'adminTags' => $adminTags,
+            'adminComments' => $adminComments,
+            'adminMessages' => $adminMessages,
+            'adminAlbums' => $adminAlbums,
+            'adminLinks' => $adminLinks,
+            'adminActivities' => $activities,
+            'adminSettings' => $adminSettings,
+        ];
+    }
+
+    private function flattenComments(array $comments): array
+    {
+        $result = [];
+        foreach ($comments as $comment) {
+            $result[] = $comment;
+            foreach ($comment['children'] ?? [] as $child) {
+                $result[] = $child;
+            }
+        }
+        return $result;
+    }
+}
