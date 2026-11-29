@@ -11,6 +11,14 @@ class Api extends BaseController
 {
     private const JWT_TTL = 604800;
 
+    /** 图片上传类型 => 存储子目录 */
+    private const UPLOAD_TYPES = [
+        'avatar' => 'avatar',
+        'logo' => 'logo',
+        'logo-dark' => 'logo-dark',
+        'favicon' => 'favicon',
+    ];
+
     private const PROFILE_KEYS = [
         'name', 'avatar', 'age', 'title', 'role', 'location', 'email', 'github',
         'phone', 'signature', 'bio', 'tags', 'mbtiType', 'mbtiTitle',
@@ -378,13 +386,56 @@ class Api extends BaseController
         return $this->ok($current);
     }
 
+    /** 兼容旧前端调用 */
     public function uploadAvatar()
     {
-        $auth = (string) $this->request->header('Authorization', '');
-        if (!str_starts_with($auth, 'Bearer ') || !$this->verifyToken(substr($auth, 7))) {
-            return $this->fail('令牌无效或已过期', 401);
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        return $this->saveUploadedImage('avatar');
+    }
+
+    /** 通用图片上传：avatar / logo / logo-dark / favicon */
+    public function uploadBrand(string $type)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        if (!isset(self::UPLOAD_TYPES[$type])) {
+            return $this->fail('不支持的上传类型', 400);
+        }
+        return $this->saveUploadedImage(self::UPLOAD_TYPES[$type]);
+    }
+
+    /** 保存品牌标识：浅色 logo / 深色 logo / favicon */
+    public function saveBrand()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
         }
 
+        $current = $this->configs()['web_config'] ?? [];
+        $result = [];
+        foreach (['logo', 'logoDark', 'favicon'] as $key) {
+            if (array_key_exists($key, $payload)) {
+                $current[$key] = (string) $payload[$key];
+            }
+            $result[$key] = $current[$key] ?? '';
+        }
+
+        Db::name('config')->where('name', 'web_config')->update([
+            'value' => json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+
+        return $this->ok($result);
+    }
+
+    private function saveUploadedImage(string $dirName)
+    {
         $file = $this->request->file('file');
         if (!$file || is_array($file) || !$file->isValid()) {
             return $this->fail('请选择要上传的图片');
@@ -408,7 +459,7 @@ class Api extends BaseController
         // 文件名用 UUID v4，不使用用户原始文件名，避免路径穿越与重名覆盖
         $name = $this->uuid() . '.' . $ext;
 
-        $dir = root_path() . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'avatar';
+        $dir = root_path() . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . $dirName;
         if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
             return $this->fail('上传目录创建失败');
         }
@@ -419,7 +470,7 @@ class Api extends BaseController
             return $this->fail('图片保存失败');
         }
 
-        return $this->ok(['url' => '/uploads/avatar/' . $name]);
+        return $this->ok(['url' => '/uploads/' . $dirName . '/' . $name]);
     }
 
     public function createCate()

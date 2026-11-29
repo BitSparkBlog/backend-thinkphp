@@ -94,7 +94,9 @@ php think run
 | `POST` | `/api/login` | 管理员登录，需携带验证码，返回 JWT |
 | `GET` | `/api/me` | 校验 `Authorization: Bearer <token>`，返回当前令牌信息 |
 | `PUT` | `/api/config/profile` | 保存统一个人资料（需 JWT），字段白名单：姓名、头像、年龄、职位、角色、所在地、邮箱、GitHub、电话、签名、简介、标签、MBTI |
-| `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/avatar/<uuid>.<ext>" }` |
+| `PUT` | `/api/config/brand` | 保存品牌标识（需 JWT），字段白名单：`logo` / `logoDark` / `favicon` |
+| `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
+| `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon`，表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/<type>/<uuid>.<ext>" }` |
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |
 | `PUT` | `/api/cate/:id` | 更新分类（需 JWT），字段同上 |
 | `DELETE` | `/api/cate/:id` | 删除分类（需 JWT，软删除） |
