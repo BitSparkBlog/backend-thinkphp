@@ -70,40 +70,13 @@ class Api extends BaseController
         $commentList = $this->comments();
         $recordList = $this->records();
         $albumList = $this->albums();
-        $about = $this->about();
-        $resumeData = $this->resume();
-        $profile = $configs['profile'] ?? [];
 
         // 统一个人资料：profile 是唯一数据源，同步覆盖各展示位
-        $webConfig = $configs['web_config'] ?? [];
-        foreach (['name', 'avatar', 'role', 'location', 'email', 'bio'] as $key) {
-            if (isset($profile[$key])) {
-                $webConfig[$key] = $profile[$key];
-            }
-        }
-        if (isset($profile['signature'])) {
-            $webConfig['subtitle'] = $profile['signature'];
-        }
-        if (isset($profile['name']) && isset($about['infoOne'])) {
-            $about['infoOne']['name'] = $profile['name'];
-            $about['infoOne']['avatar'] = $profile['avatar'] ?? ($about['infoOne']['avatar'] ?? '');
-            $about['infoOne']['signature'] = $profile['signature'] ?? ($about['infoOne']['signature'] ?? '');
-            $about['infoOne']['tags'] = $profile['tags'] ?? ($about['infoOne']['tags'] ?? []);
-        }
-        if (isset($profile['mbtiType']) && isset($about['mbti'])) {
-            $about['mbti']['type'] = $profile['mbtiType'];
-            $about['mbti']['title'] = $profile['mbtiTitle'] ?? ($about['mbti']['title'] ?? '');
-        }
-        if (isset($profile['title']) && isset($resumeData['personalInfo'])) {
-            $resumeData['personalInfo']['title'] = $profile['title'];
-            $resumeData['personalInfo']['name'] = $profile['name'] ?? ($resumeData['personalInfo']['name'] ?? '');
-            $resumeData['personalInfo']['age'] = $profile['age'] ?? ($resumeData['personalInfo']['age'] ?? '');
-            $resumeData['personalInfo']['location'] = $profile['location'] ?? ($resumeData['personalInfo']['location'] ?? '');
-            $resumeData['personalInfo']['avatar'] = $profile['avatar'] ?? ($resumeData['personalInfo']['avatar'] ?? '');
-            $resumeData['personalInfo']['contact']['email'] = $profile['email'] ?? ($resumeData['personalInfo']['contact']['email'] ?? '');
-            $resumeData['personalInfo']['contact']['github'] = $profile['github'] ?? ($resumeData['personalInfo']['contact']['github'] ?? '');
-            $resumeData['personalInfo']['contact']['phone'] = $profile['phone'] ?? ($resumeData['personalInfo']['contact']['phone'] ?? '');
-        }
+        $profileData = $this->profileData($configs);
+        $profile = $profileData['profile'];
+        $webConfig = $profileData['webConfig'];
+        $about = $profileData['about'];
+        $resumeData = $profileData['resumeData'];
 
         $data = [
             'profile' => $profile,
@@ -132,18 +105,159 @@ class Api extends BaseController
             'albumList' => $albumList,
             'resumeData' => $resumeData,
             'about' => $about,
-            'admin' => $this->adminData(
-                $articleList,
-                $commentList,
-                $cateRows,
-                $tagRows,
-                $recordList,
-                $albumList,
-                $configs
-            ),
+            'admin' => $this->adminData(),
         ];
 
         return $this->ok($data);
+    }
+
+    /** 全站公共数据：全站壳层组件依赖，应用启动时加载一次 */
+    public function siteSection(string $section)
+    {
+        $data = $this->buildSiteSection($section);
+        return $data === null ? $this->fail('未知的数据版块', 404) : $this->ok($data);
+    }
+
+    /** 后台数据：按管理页面单独取数 */
+    public function adminSection(string $section)
+    {
+        $data = $this->buildAdminSection($section);
+        return $data === null ? $this->fail('未知的数据版块', 404) : $this->ok(['admin' => $data]);
+    }
+
+    private function buildSiteSection(string $section): ?array
+    {
+        $configs = $this->configs();
+        switch ($section) {
+            case 'base':
+                $profileData = $this->profileData($configs);
+                return [
+                    'profile' => $profileData['profile'],
+                    'webConfig' => $profileData['webConfig'],
+                    'statis' => $configs['statis'] ?? [],
+                    'siteStartDate' => $configs['site_start_date'] ?? '',
+                    'typedWords' => $configs['typed_words'] ?? [],
+                    'emojiBag' => $configs['emoji_bag'] ?? [],
+                    'swiper' => $configs['swiper'] ?? [],
+                    'theme' => $configs['theme'] ?? [],
+                ];
+            case 'shell':
+                return [
+                    'cateList' => $this->cateTree($this->rows('cate')),
+                    'tagList' => $this->tagList(),
+                    'articleList' => $this->articleRows(),
+                    'commentList' => $this->comments(),
+                    'recordList' => $this->records(),
+                    'about' => $this->profileData($configs)['about'],
+                ];
+            case 'home':
+                return [
+                    'wallList' => $this->simple('wall'),
+                    'articleList' => $this->articleRows(),
+                    'cateList' => $this->cateTree($this->rows('cate')),
+                    'tagList' => $this->tagList(),
+                ];
+            case 'article':
+                return ['articleList' => $this->articleRows(), 'commentList' => $this->comments()];
+            case 'cate':
+                return ['cateList' => $this->cateTree($this->rows('cate')), 'articleList' => $this->articleRows()];
+            case 'tags':
+            case 'tag':
+                return ['tagList' => $this->tagList(), 'articleList' => $this->articleRows()];
+            case 'data':
+                return [
+                    'statis' => $configs['statis'] ?? [],
+                    'siteStartDate' => $configs['site_start_date'] ?? '',
+                    'cateList' => $this->cateTree($this->rows('cate')),
+                    'tagList' => $this->tagList(),
+                    'articleList' => $this->articleRows(),
+                ];
+            case 'album':
+                return ['albumList' => $this->albums()];
+            case 'wall':
+                return ['wallList' => $this->simple('wall')];
+            case 'record':
+                return ['recordList' => $this->records()];
+            case 'friend':
+                return ['friendList' => $this->simple('link')];
+            case 'sponsor':
+                return [
+                    'sponsorTiers' => $this->simple('sponsor_tier'),
+                    'sponsorRecords' => $this->simple('sponsor_record'),
+                    'brandPartners' => $this->simple('brand_partner'),
+                ];
+            case 'footprint':
+                return ['footprintList' => $this->simple('footprint')];
+            case 'milestone':
+                return ['milestoneList' => $this->simple('milestone')];
+            case 'fishpond':
+                return ['rssList' => $this->simple('rss')];
+            case 'echoes':
+                return ['echoList' => $this->echoes()];
+            case 'equipment':
+                return ['equipmentList' => $this->simple('equipment')];
+            case 'resume':
+                return ['resumeData' => $this->profileData($configs)['resumeData']];
+            case 'my':
+                return ['about' => $this->profileData($configs)['about']];
+        }
+        return null;
+    }
+
+    private function buildAdminSection(string $section): ?array
+    {
+        $configs = $this->configs();
+        switch ($section) {
+            case 'dashboard':
+                return [
+                    'adminStats' => $this->adminStats(),
+                    'trafficTrend' => $this->trafficTrend(),
+                    'categoryDistribution' => $this->categoryDistribution(),
+                    'adminActivities' => $this->adminActivities(),
+                ];
+            case 'articles':
+                return ['adminArticles' => $this->adminArticles(), 'adminCategories' => $this->adminCategories()];
+            case 'categories':
+                return ['adminCategories' => $this->adminCategories()];
+            case 'tags':
+                return ['adminTags' => $this->adminTags()];
+            case 'comments':
+                return ['adminComments' => $this->adminComments()];
+            case 'messages':
+                return ['adminMessages' => $this->adminMessages()];
+            case 'albums':
+                return ['adminAlbums' => $this->adminAlbums()];
+            case 'links':
+                return ['adminLinks' => $this->adminLinks()];
+            case 'settings':
+                return ['adminSettings' => $this->adminSettings($configs)];
+            case 'slides':
+                return ['swiper' => $configs['swiper'] ?? []];
+            case 'resume':
+                return ['resumeData' => $this->profileData($configs)['resumeData']];
+            case 'profile':
+                return ['about' => $this->profileData($configs)['about']];
+            case 'records':
+                return ['recordList' => $this->records()];
+            case 'wall':
+                return ['wallList' => $this->simple('wall')];
+            case 'fishpond':
+                return ['rssList' => $this->simple('rss')];
+            case 'echoes':
+                return ['echoList' => $this->echoes()];
+            case 'footprints':
+                return ['footprintList' => $this->simple('footprint')];
+            case 'milestones':
+                return ['milestoneList' => $this->simple('milestone')];
+            case 'equipments':
+                return ['equipmentList' => $this->simple('equipment')];
+            case 'sponsors':
+                return [
+                    'sponsorTiers' => $this->simple('sponsor_tier'),
+                    'sponsorRecords' => $this->simple('sponsor_record'),
+                ];
+        }
+        return null;
     }
 
     public function captcha()
@@ -768,26 +882,70 @@ class Api extends BaseController
         return $result;
     }
 
-    private function adminData(array $articles, array $comments, array $cateRows, array $tagRows, array $recordList, array $albumList, array $configs): array
+    private function adminData(): array
     {
-        $views = array_sum(array_column($articles, 'readCount'));
-        $statRows = [
+        return [
+            'adminStats' => $this->adminStats(),
+            'trafficTrend' => $this->trafficTrend(),
+            'categoryDistribution' => $this->categoryDistribution(),
+            'adminArticles' => $this->adminArticles(),
+            'adminCategories' => $this->adminCategories(),
+            'adminTags' => $this->adminTags(),
+            'adminComments' => $this->adminComments(),
+            'adminMessages' => $this->adminMessages(),
+            'adminAlbums' => $this->adminAlbums(),
+            'adminLinks' => $this->adminLinks(),
+            'adminActivities' => $this->adminActivities(),
+            'adminSettings' => $this->adminSettings($this->configs()),
+        ];
+    }
+
+    private function adminStats(): array
+    {
+        $articles = $this->articleRows();
+        return [
             ['key' => 'articles', 'label' => '文章总数', 'value' => count($articles), 'delta' => '', 'unit' => '篇', 'icon' => 'ri-file-list-3-line'],
-            ['key' => 'comments', 'label' => '评论总数', 'value' => count($comments), 'delta' => '', 'unit' => '条', 'icon' => 'ri-chat-3-line'],
-            ['key' => 'views', 'label' => '累计浏览', 'value' => $views, 'delta' => '', 'unit' => '', 'icon' => 'ri-eye-line'],
+            ['key' => 'comments', 'label' => '评论总数', 'value' => count($this->comments()), 'delta' => '', 'unit' => '条', 'icon' => 'ri-chat-3-line'],
+            ['key' => 'views', 'label' => '累计浏览', 'value' => array_sum(array_column($articles, 'readCount')), 'delta' => '', 'unit' => '', 'icon' => 'ri-eye-line'],
             ['key' => 'messages', 'label' => '留言总数', 'value' => count($this->rows('wall')), 'delta' => '', 'unit' => '条', 'icon' => 'ri-message-3-line'],
         ];
+    }
 
-        $trend = array_map(function ($row) {
+    private function trafficTrend(): array
+    {
+        return array_map(function ($row) {
             return [
                 'month' => substr($row['stat_month'], 5),
                 'views' => (int) $row['views'],
                 'visits' => (int) $row['visits'],
             ];
         }, $this->rows('traffic_stat', 'stat_month asc'));
+    }
 
-        $articleTitles = array_column($articles, 'title', 'id');
-        $adminArticles = array_map(function ($article) {
+    private function categoryDistribution(): array
+    {
+        return array_map(
+            fn($cate) => ['name' => $cate['name'], 'value' => (int) $cate['article_count']],
+            $this->rows('cate')
+        );
+    }
+
+    private function adminActivities(): array
+    {
+        return array_map(function ($row) {
+            return [
+                'id' => $row['id'],
+                'type' => $row['type'],
+                'action' => $row['action'],
+                'target' => $row['target'],
+                'time' => $row['create_time'],
+            ];
+        }, array_slice($this->rows('admin_log', 'create_time desc'), 0, 8));
+    }
+
+    private function adminArticles(): array
+    {
+        return array_map(function ($article) {
             return [
                 'id' => $article['id'],
                 'title' => $article['title'],
@@ -801,11 +959,31 @@ class Api extends BaseController
                 'date' => substr($article['createTime'], 0, 10),
                 'top' => !empty($article['isTop']),
             ];
-        }, $articles);
+        }, $this->articleRows());
+    }
 
-        $adminComments = [];
-        foreach ($this->flattenComments($comments) as $comment) {
-            $adminComments[] = [
+    private function adminCategories(): array
+    {
+        return array_map(fn($row) => $this->adminCate($row), $this->rows('cate'));
+    }
+
+    private function adminTags(): array
+    {
+        return array_map(fn($tag) => [
+            'id' => $tag['id'],
+            'name' => $tag['name'],
+            'slug' => $tag['name'],
+            'count' => $tag['articleCount'],
+            'heat' => $tag['articleCount'],
+        ], $this->tagList());
+    }
+
+    private function adminComments(): array
+    {
+        $articleTitles = array_column($this->articleRows(), 'title', 'id');
+        $result = [];
+        foreach ($this->flattenComments($this->comments()) as $comment) {
+            $result[] = [
                 'id' => $comment['id'],
                 'author' => $comment['nickname'],
                 'article' => $articleTitles[$comment['articleId']] ?? '',
@@ -815,26 +993,23 @@ class Api extends BaseController
                 'ip' => $comment['address'] ?? '',
             ];
         }
+        return $result;
+    }
 
-        $adminMessages = array_map(fn($wall) => [
+    private function adminMessages(): array
+    {
+        return array_map(fn($wall) => [
             'id' => $wall['id'],
             'name' => $wall['name'],
             'content' => $wall['content'],
             'date' => $wall['createTime'],
             'status' => 'approved',
         ], $this->simple('wall'));
+    }
 
-        $adminCategories = array_map(fn($row) => $this->adminCate($row), $cateRows);
-
-        $adminTags = array_map(fn($tag) => [
-            'id' => $tag['id'],
-            'name' => $tag['name'],
-            'slug' => $tag['name'],
-            'count' => $tag['articleCount'],
-            'heat' => $tag['articleCount'],
-        ], array_map(fn($row) => $this->mapTag($row), $tagRows));
-
-        $adminAlbums = array_map(fn($album) => [
+    private function adminAlbums(): array
+    {
+        return array_map(fn($album) => [
             'id' => $album['id'],
             'name' => $album['name'],
             'desc' => $album['description'],
@@ -842,9 +1017,12 @@ class Api extends BaseController
             'photos' => count($album['photos']),
             'date' => substr($album['createTime'], 0, 10),
             'status' => 'active',
-        ], $albumList);
+        ], $this->albums());
+    }
 
-        $adminLinks = array_map(fn($link) => [
+    private function adminLinks(): array
+    {
+        return array_map(fn($link) => [
             'id' => $link['id'],
             'name' => $link['name'],
             'url' => $link['url'],
@@ -852,20 +1030,13 @@ class Api extends BaseController
             'status' => $link['status'] ? 'approved' : 'pending',
             'date' => substr($link['createTime'], 0, 10),
         ], $this->simple('link'));
+    }
 
-        $activities = array_map(function ($row) {
-            return [
-                'id' => $row['id'],
-                'type' => $row['type'],
-                'action' => $row['action'],
-                'target' => $row['target'],
-                'time' => $row['create_time'],
-            ];
-        }, array_slice($this->rows('admin_log', 'create_time desc'), 0, 8));
-
+    private function adminSettings(array $configs): array
+    {
         $webConfig = $configs['web_config'] ?? [];
         $theme = $configs['theme'] ?? [];
-        $adminSettings = [
+        return [
             [
                 'key' => 'basic', 'label' => '基础配置', 'en' => 'BASIC',
                 'items' => [
@@ -898,21 +1069,58 @@ class Api extends BaseController
                 ],
             ],
         ];
+    }
 
-        return [
-            'adminStats' => $statRows,
-            'trafficTrend' => $trend,
-            'categoryDistribution' => array_map(fn($cate) => ['name' => $cate['name'], 'value' => (int) $cate['article_count']], $cateRows),
-            'adminArticles' => $adminArticles,
-            'adminCategories' => $adminCategories,
-            'adminTags' => $adminTags,
-            'adminComments' => $adminComments,
-            'adminMessages' => $adminMessages,
-            'adminAlbums' => $adminAlbums,
-            'adminLinks' => $adminLinks,
-            'adminActivities' => $activities,
-            'adminSettings' => $adminSettings,
-        ];
+    private function articleRows(): array
+    {
+        $cateRows = $this->rows('cate');
+        $tagRows = $this->rows('tag');
+        return $this->articles(array_column($cateRows, null, 'id'), array_column($tagRows, null, 'id'));
+    }
+
+    private function tagList(): array
+    {
+        return array_values(array_map(fn($t) => $this->mapTag($t), $this->rows('tag')));
+    }
+
+    /** 统一个人资料：profile 是唯一数据源，同步覆盖各展示位 */
+    private function profileData(array $configs): array
+    {
+        $profile = $configs['profile'] ?? [];
+        $webConfig = $configs['web_config'] ?? [];
+        $about = $this->about();
+        $resumeData = $this->resume();
+
+        foreach (['name', 'avatar', 'role', 'location', 'email', 'bio'] as $key) {
+            if (isset($profile[$key])) {
+                $webConfig[$key] = $profile[$key];
+            }
+        }
+        if (isset($profile['signature'])) {
+            $webConfig['subtitle'] = $profile['signature'];
+        }
+        if (isset($profile['name']) && isset($about['infoOne'])) {
+            $about['infoOne']['name'] = $profile['name'];
+            $about['infoOne']['avatar'] = $profile['avatar'] ?? ($about['infoOne']['avatar'] ?? '');
+            $about['infoOne']['signature'] = $profile['signature'] ?? ($about['infoOne']['signature'] ?? '');
+            $about['infoOne']['tags'] = $profile['tags'] ?? ($about['infoOne']['tags'] ?? []);
+        }
+        if (isset($profile['mbtiType']) && isset($about['mbti'])) {
+            $about['mbti']['type'] = $profile['mbtiType'];
+            $about['mbti']['title'] = $profile['mbtiTitle'] ?? ($about['mbti']['title'] ?? '');
+        }
+        if (isset($profile['title']) && isset($resumeData['personalInfo'])) {
+            $resumeData['personalInfo']['title'] = $profile['title'];
+            $resumeData['personalInfo']['name'] = $profile['name'] ?? ($resumeData['personalInfo']['name'] ?? '');
+            $resumeData['personalInfo']['age'] = $profile['age'] ?? ($resumeData['personalInfo']['age'] ?? '');
+            $resumeData['personalInfo']['location'] = $profile['location'] ?? ($resumeData['personalInfo']['location'] ?? '');
+            $resumeData['personalInfo']['avatar'] = $profile['avatar'] ?? ($resumeData['personalInfo']['avatar'] ?? '');
+            $resumeData['personalInfo']['contact']['email'] = $profile['email'] ?? ($resumeData['personalInfo']['contact']['email'] ?? '');
+            $resumeData['personalInfo']['contact']['github'] = $profile['github'] ?? ($resumeData['personalInfo']['contact']['github'] ?? '');
+            $resumeData['personalInfo']['contact']['phone'] = $profile['phone'] ?? ($resumeData['personalInfo']['contact']['phone'] ?? '');
+        }
+
+        return ['profile' => $profile, 'webConfig' => $webConfig, 'about' => $about, 'resumeData' => $resumeData];
     }
 
     private function flattenComments(array $comments): array

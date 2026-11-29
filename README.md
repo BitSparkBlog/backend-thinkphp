@@ -87,7 +87,9 @@ php think run
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/bootstrap` | 一次性返回全部站点数据，含前台内容与后台派生数据 |
+| `GET` | `/api/site/:section` | 前台按页面/版块单独取数（见下方清单） |
+| `GET` | `/api/admin/:section` | 后台按管理页面单独取数，统一包在 `data.admin` 下（见下方清单） |
+| `GET` | `/api/bootstrap` | 兼容旧调用的聚合接口，一次性返回全部数据；前端已不再使用 |
 | `GET` | `/api/captcha` | 生成图片验证码，返回 `{ id, image }`，`image` 为 SVG data URI |
 | `POST` | `/api/login` | 管理员登录，需携带验证码，返回 JWT |
 | `GET` | `/api/me` | 校验 `Authorization: Bearer <token>`，返回当前令牌信息 |
@@ -98,6 +100,27 @@ php think run
 | `DELETE` | `/api/cate/:id` | 删除分类（需 JWT，软删除） |
 | `GET` | `/api/:resource` | 读取单张业务表 |
 | `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
+
+### 前台 section 清单
+
+应用启动只请求 `base` 与 `shell`（全站壳层依赖），其余由对应页面各自请求：
+
+| section | 返回数据 | 使用页面 |
+| --- | --- | --- |
+| `base` | profile / webConfig / statis / siteStartDate / typedWords / emojiBag / swiper / theme | 全站启动 |
+| `shell` | cateList / tagList / articleList / commentList / recordList / about | 全站启动（页头、侧栏、页脚、搜索） |
+| `home` | wallList / articleList / cateList / tagList | 首页 |
+| `article` | articleList / commentList | 文章详情 |
+| `cate` / `tags` / `tag` | cateList 或 tagList + articleList | 分类页、标签页 |
+| `data` | statis / siteStartDate / cateList / tagList / articleList | 数据统计 |
+| `album` / `wall` / `record` | albumList / wallList / recordList | 相册、留言墙、闪念 |
+| `friend` / `sponsor` / `footprint` / `milestone` | friendList / sponsorTiers / sponsorRecords / brandPartners / footprintList / milestoneList | 友链、赞助、足迹、里程碑 |
+| `fishpond` / `echoes` / `equipment` | rssList / echoList / equipmentList | 鱼塘、回声、装备 |
+| `resume` / `my` | resumeData / about | 简历、关于我 |
+
+### 后台 section 清单
+
+`dashboard` / `articles` / `categories` / `tags` / `comments` / `messages` / `albums` / `links` / `settings` / `slides` / `resume` / `profile` / `records` / `wall` / `fishpond` / `echoes` / `footprints` / `milestones` / `equipments` / `sponsors`，分别对应同名管理页面。
 
 登录请求体：
 

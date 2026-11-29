@@ -10,6 +10,8 @@ Route::post('api/cate', 'api/createCate');
 Route::put('api/cate/:id', 'api/updateCate');
 Route::delete('api/cate/:id', 'api/deleteCate');
 Route::get('api/bootstrap', 'api/bootstrap');
+Route::get('api/site/:section', 'api/siteSection');
+Route::get('api/admin/:section', 'api/adminSection');
 Route::get('api/:resource', 'api/resource');
 Route::get('api/:resource/:id', 'api/item');
 
