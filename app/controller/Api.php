@@ -512,6 +512,46 @@ class Api extends BaseController
         ]])]);
     }
 
+    /**
+     * 保存文章 SEO：写入 bs_article.config，不新增列。
+     * 前台 description 留空时回退 abstract，因此这里允许两个字段都为空。
+     */
+    public function saveArticleSeo(string $id)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $article = Db::name('article')->where('id', $id)->whereNull('delete_time')->find();
+        if (!$article) {
+            return $this->fail('文章不存在', 404);
+        }
+
+        $description = trim((string) ($payload['seoDescription'] ?? ''));
+        $keywords = trim((string) ($payload['keywords'] ?? ''));
+        if (mb_strlen($description) > 500) {
+            return $this->fail('SEO 描述不能超过 500 字');
+        }
+        if (mb_strlen($keywords) > 255) {
+            return $this->fail('关键词不能超过 255 字');
+        }
+
+        $decoded = json_decode((string) ($article['config'] ?? ''), true);
+        $config = is_array($decoded) ? $decoded : [];
+        $config['seoDescription'] = $description;
+        $config['keywords'] = $keywords;
+
+        Db::name('article')->where('id', $id)->update([
+            'config' => json_encode($config, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+
+        return $this->ok(['seoDescription' => $description, 'keywords' => $keywords]);
+    }
+
     /** 后台展示用：只给是否配置与接口地址 / 模型，密钥永不下发 */
     private function aiSettingsView(array $configs): array
     {
@@ -1360,6 +1400,10 @@ class Api extends BaseController
         $list = [];
         foreach ($this->rows('article') as $row) {
             $item = $this->camel($row);
+            // SEO 存在扩展 config 中，抬到顶层方便前后台统一读取
+            $config = is_array($row['config'] ?? null) ? $row['config'] : (array) ($row['config'] ?? []);
+            $item['seoDescription'] = trim((string) ($config['seoDescription'] ?? ''));
+            $item['keywords'] = trim((string) ($config['keywords'] ?? ''));
             $item['cateList'] = [];
             foreach ($catesByArticle[$row['id']] ?? [] as $cateId) {
                 if (isset($cateMap[$cateId])) {
@@ -1551,6 +1595,8 @@ class Api extends BaseController
                 'id' => $article['id'],
                 'title' => $article['title'],
                 'content' => $article['content'] ?? '',
+                'seoDescription' => $article['seoDescription'] ?? '',
+                'keywords' => $article['keywords'] ?? '',
                 'category' => $article['cateList'][0]['name'] ?? '',
                 'tags' => array_column($article['tagList'], 'name'),
                 'author' => $article['author'] ?? '',

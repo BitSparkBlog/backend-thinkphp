@@ -9,6 +9,7 @@ Route::put('api/config/brand', 'api/saveBrand');
 Route::put('api/config/site', 'api/saveSite');
 Route::put('api/config/settings', 'api/saveSettings');
 Route::put('api/config/ai', 'api/saveAiSettings');
+Route::put('api/article/:id/seo', 'api/saveArticleSeo');
 Route::post('api/ai/write', 'api/aiWrite');
 Route::post('api/upload/avatar', 'api/uploadAvatar');
 Route::post('api/upload/:type', 'api/uploadBrand');
