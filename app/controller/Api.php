@@ -373,7 +373,7 @@ class Api extends BaseController
         $theme = $configs['theme'] ?? [];
         $interaction = $configs['interaction'] ?? [];
         $webConfig = $configs['web_config'] ?? [];
-        $allowed = ['display', 'interaction', 'footer'];
+        $allowed = ['display', 'interaction'];
 
         foreach ($payload['groups'] as $group) {
             $key = is_array($group) ? ($group['key'] ?? '') : '';
@@ -409,33 +409,6 @@ class Api extends BaseController
                     ];
                 }
                 $interaction = $next;
-            } else {
-                foreach ($items as $item) {
-                    $itemKey = is_array($item) ? ($item['key'] ?? '') : '';
-                    $value = is_array($item) ? (string) ($item['value'] ?? '') : '';
-                    if ($itemKey === 'copyright') {
-                        $webConfig['footer'] = $value;
-                    } elseif ($itemKey === 'powered') {
-                        $webConfig['powered'] = $value;
-                    } elseif ($itemKey === 'github') {
-                        $social = $webConfig['social'] ?? [];
-                        if (!is_array($social)) {
-                            $social = [];
-                        }
-                        $matched = false;
-                        foreach ($social as &$entry) {
-                            if (is_array($entry) && strtolower((string) ($entry['name'] ?? '')) === 'github') {
-                                $entry['url'] = $value;
-                                $matched = true;
-                            }
-                        }
-                        unset($entry);
-                        if (!$matched) {
-                            $social[] = ['name' => 'GitHub', 'url' => $value, 'icon' => 'github'];
-                        }
-                        $webConfig['social'] = $social;
-                    }
-                }
             }
         }
 
@@ -454,7 +427,7 @@ class Api extends BaseController
         ]);
     }
 
-    /** 保存网站设置：标题 / 副标题 / SEO 描述 / 关键词 / ICP 备案号 */
+    /** 保存网站设置：站点信息 / SEO / 页脚信息 / ICP 与公安备案号，统一写入 web_config */
     public function saveSite()
     {
         if ($error = $this->authError()) {
@@ -474,29 +447,74 @@ class Api extends BaseController
             $result[$key] = $current[$key] ?? '';
         }
 
-        // ICP 备案号落在 beian 数组首项，保持前台页脚渲染结构不变
-        if (array_key_exists('icp', $payload)) {
-            $beian = $current['beian'] ?? [];
-            if (!is_array($beian)) {
-                $beian = [];
-            }
-            if (!isset($beian[0]) || !is_array($beian[0])) {
-                $beian[0] = [
-                    'type' => 'icp',
-                    'url' => 'https://beian.miit.gov.cn/',
-                    'title' => '工业和信息化部政务服务平台',
-                ];
-            }
-            $beian[0]['label'] = trim((string) $payload['icp']);
-            $current['beian'] = $beian;
-            $result['icp'] = $beian[0]['label'];
+        // 备案号落在 beian 数组：0=ICP，1=公安网备案，保持前台页脚渲染结构不变
+        $beian = $current['beian'] ?? [];
+        if (!is_array($beian)) {
+            $beian = [];
         }
+        foreach ([
+            'icp' => [
+                'type' => 'icp', 'url' => 'https://beian.miit.gov.cn/',
+                'title' => '工业和信息化部政务服务平台',
+            ],
+            'police' => [
+                'type' => 'police', 'url' => 'https://beian.mps.gov.cn/',
+                'title' => '全国互联网安全管理服务平台',
+            ],
+        ] as $field => $meta) {
+            if (!array_key_exists($field, $payload)) {
+                continue;
+            }
+            $index = $field === 'icp' ? 0 : 1;
+            if (!isset($beian[$index]) || !is_array($beian[$index])) {
+                $beian[$index] = $meta;
+            }
+            $beian[$index]['label'] = trim((string) $payload[$field]);
+            $result[$field] = $beian[$index]['label'];
+        }
+        if (isset($beian[0]) || isset($beian[1])) {
+            $current['beian'] = array_values($beian);
+        }
+
+        // 页脚信息：版权 / 技术支持 / GitHub 链接，与网站设置同一次保存写入 web_config
+        foreach (['copyright' => 'footer', 'powered' => 'powered'] as $field => $target) {
+            if (array_key_exists($field, $payload)) {
+                $current[$target] = trim((string) $payload[$field]);
+            }
+            $result[$field] = (string) ($current[$target] ?? '');
+        }
+        if (array_key_exists('github', $payload)) {
+            $github = trim((string) $payload['github']);
+            $social = $current['social'] ?? [];
+            if (!is_array($social)) {
+                $social = [];
+            }
+            $matched = false;
+            foreach ($social as &$entry) {
+                if (is_array($entry) && strtolower((string) ($entry['name'] ?? '')) === 'github') {
+                    $entry['url'] = $github;
+                    $matched = true;
+                }
+            }
+            unset($entry);
+            if (!$matched) {
+                $social[] = ['name' => 'GitHub', 'url' => $github, 'icon' => 'github'];
+            }
+            $current['social'] = $social;
+        }
+        foreach ((array) ($current['social'] ?? []) as $entry) {
+            if (is_array($entry) && strtolower((string) ($entry['name'] ?? '')) === 'github') {
+                $result['github'] = (string) ($entry['url'] ?? '');
+                break;
+            }
+        }
+        $result['github'] = $result['github'] ?? '';
 
         Db::name('config')->where('name', 'web_config')->update([
             'value' => json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ]);
 
-        return $this->ok($result);
+        return $this->ok(array_merge($result, ['webConfig' => $current]));
     }
 
     public function saveProfile()
@@ -1227,7 +1245,6 @@ class Api extends BaseController
 
     private function adminSettings(array $configs): array
     {
-        $webConfig = $configs['web_config'] ?? [];
         $theme = $configs['theme'] ?? [];
         return [
             [
@@ -1244,14 +1261,6 @@ class Api extends BaseController
                 'items' => array_map(fn($item) => [
                     'key' => $item['key'], 'label' => $item['label'], 'type' => $item['type'], 'value' => $item['value'],
                 ], $configs['interaction'] ?? []),
-            ],
-            [
-                'key' => 'footer', 'label' => '页脚信息', 'en' => 'FOOTER',
-                'items' => [
-                    ['key' => 'copyright', 'label' => '版权信息', 'type' => 'text', 'value' => $webConfig['footer'] ?? ''],
-                    ['key' => 'github', 'label' => 'GitHub', 'type' => 'text', 'value' => $webConfig['social'][0]['url'] ?? ''],
-                    ['key' => 'powered', 'label' => '技术支持', 'type' => 'text', 'value' => $webConfig['powered'] ?? ''],
-                ],
             ],
         ];
     }
