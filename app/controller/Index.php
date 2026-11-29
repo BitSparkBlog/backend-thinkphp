@@ -34,7 +34,12 @@ class Index extends BaseController
             $html = ArticleHtml::applySiteMeta($html);
 
             $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
-            if (preg_match('#/article/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?$#i', $path, $match)) {
+            if ($path === '' || $path === '/') {
+                $home = ArticleHtml::homePage($html);
+                if ($home !== null) {
+                    return Response::create($home, 'html');
+                }
+            } elseif (preg_match('#/article/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?$#i', $path, $match)) {
                 $page = ArticleHtml::page($match[1], $html);
                 if ($page !== null) {
                     return Response::create($page, 'html');
