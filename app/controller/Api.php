@@ -3068,16 +3068,26 @@ class Api extends BaseController
         if (empty($about['infoOne']['social']) && !empty($webConfig['social']) && is_array($webConfig['social'])) {
             $about['infoOne']['social'] = $webConfig['social'];
         }
-        if (isset($profile['title']) && isset($resumeData['personalInfo'])) {
-            $resumeData['personalInfo']['title'] = $profile['title'];
-            $resumeData['personalInfo']['name'] = $profile['name'] ?? ($resumeData['personalInfo']['name'] ?? '');
-            $resumeData['personalInfo']['age'] = $profile['age'] ?? ($resumeData['personalInfo']['age'] ?? '');
-            $resumeData['personalInfo']['location'] = $profile['location'] ?? ($resumeData['personalInfo']['location'] ?? '');
-            $resumeData['personalInfo']['avatar'] = $profile['avatar'] ?? ($resumeData['personalInfo']['avatar'] ?? '');
-            $resumeData['personalInfo']['contact']['email'] = $profile['email'] ?? ($resumeData['personalInfo']['contact']['email'] ?? '');
-            $resumeData['personalInfo']['contact']['github'] = $profile['github'] ?? ($resumeData['personalInfo']['contact']['github'] ?? '');
-            $resumeData['personalInfo']['contact']['phone'] = $profile['phone'] ?? ($resumeData['personalInfo']['contact']['phone'] ?? '');
+        // 简历 personal_info 从未在后台落库时也用个人资料兜底生成，否则 /resume 的 resume-hero 全空。
+        // 字段级合并：后台填过的简历字段优先，个人资料只补齐空值。
+        if (!isset($resumeData['personalInfo']) || !is_array($resumeData['personalInfo'])) {
+            $resumeData['personalInfo'] = [];
         }
+        $personal = &$resumeData['personalInfo'];
+        if (!isset($personal['contact']) || !is_array($personal['contact'])) {
+            $personal['contact'] = [];
+        }
+        foreach (['title', 'name', 'age', 'location', 'avatar'] as $key) {
+            if (isset($profile[$key]) && ($personal[$key] ?? '') === '') {
+                $personal[$key] = $profile[$key];
+            }
+        }
+        foreach (['email', 'github', 'phone'] as $key) {
+            if (isset($profile[$key]) && ($personal['contact'][$key] ?? '') === '') {
+                $personal['contact'][$key] = $profile[$key];
+            }
+        }
+        unset($personal);
 
         return ['profile' => $profile, 'webConfig' => $webConfig, 'about' => $about, 'resumeData' => $resumeData];
     }
