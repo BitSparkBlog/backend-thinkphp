@@ -4,6 +4,7 @@ declare (strict_types = 1);
 namespace app\controller;
 
 use app\BaseController;
+use think\facade\Cache;
 use think\facade\Db;
 
 class Api extends BaseController
@@ -105,11 +106,55 @@ class Api extends BaseController
         return $this->ok($data);
     }
 
+    public function captcha()
+    {
+        $chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+        $code = '';
+        for ($i = 0; $i < 4; $i++) {
+            $code .= $chars[random_int(0, strlen($chars) - 1)];
+        }
+
+        $id = bin2hex(random_bytes(16));
+        Cache::set('captcha:' . $id, $code, 300);
+
+        $svg = [
+            '<svg xmlns="http://www.w3.org/2000/svg" width="132" height="42" viewBox="0 0 132 42">',
+            '<rect x="0.5" y="0.5" width="131" height="41" fill="#f4f4f4" stroke="#c62a38"/>',
+            '<path d="M0 14H132M0 28H132M33 0V42M66 0V42M99 0V42" stroke="#d8d8d8" stroke-width="0.5"/>',
+        ];
+        for ($i = 0; $i < 4; $i++) {
+            $x = 16 + $i * 29;
+            $rotate = random_int(-12, 12);
+            $fill = $i % 2 === 0 ? '#1a1a1a' : '#c62a38';
+            $svg[] = '<text x="' . $x . '" y="30" fill="' . $fill . '" font-family="monospace" font-size="23" font-weight="700" transform="rotate(' . $rotate . ' ' . $x . ' 25)">' . $code[$i] . '</text>';
+        }
+        for ($i = 0; $i < 5; $i++) {
+            $x1 = random_int(2, 100);
+            $y1 = random_int(4, 38);
+            $svg[] = '<path d="M' . $x1 . ' ' . $y1 . 'l' . random_int(16, 34) . ' ' . random_int(-12, 12) . '" stroke="' . ($i % 2 === 0 ? '#c62a38' : '#9a9a9a') . '" stroke-width="0.8" opacity="0.7"/>';
+        }
+        $svg[] = '</svg>';
+
+        return $this->ok([
+            'id' => $id,
+            'image' => 'data:image/svg+xml;base64,' . base64_encode(implode('', $svg)),
+        ]);
+    }
+
     public function login()
     {
         $params = $this->request->param();
         $username = trim((string) ($params['username'] ?? ''));
         $password = (string) ($params['password'] ?? '');
+        $captchaId = (string) ($params['captchaId'] ?? '');
+        $captcha = strtoupper(trim((string) ($params['captcha'] ?? '')));
+
+        $cacheKey = 'captcha:' . $captchaId;
+        $expected = Cache::get($cacheKey);
+        Cache::delete($cacheKey);
+        if (!$expected || !hash_equals(strtoupper((string) $expected), $captcha)) {
+            return $this->fail('验证码错误或已过期', 401);
+        }
 
         $user = Db::name('admin_user')
             ->where('username', $username)
