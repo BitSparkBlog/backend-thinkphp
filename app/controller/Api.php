@@ -552,6 +552,132 @@ class Api extends BaseController
         return $this->ok(['seoDescription' => $description, 'keywords' => $keywords]);
     }
 
+    /** 新建文章：真实写入 bs_article 及分类 / 标签关联 */
+    public function createArticle()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = $this->articlePayload();
+        if ($payload === null) {
+            return $this->fail('请求数据格式错误');
+        }
+        if ($payload['title'] === '') {
+            return $this->fail('标题不能为空');
+        }
+        $cateId = $this->resolveCateId($payload['category']);
+        if ($cateId === '') {
+            return $this->fail('分类不存在或已隐藏');
+        }
+        $tagIds = $this->resolveTagIds($payload['tags']);
+        $id = $this->uuid();
+        $now = date('Y-m-d H:i:s');
+
+        Db::transaction(function () use ($id, $payload, $cateId, $tagIds, $now) {
+            Db::name('article')->insert([
+                'id' => $id,
+                'title' => $payload['title'],
+                'abstract' => $payload['abstract'] !== '' ? $payload['abstract'] : $this->abstractFromContent($payload['content']),
+                'content' => $payload['content'],
+                'cover' => '',
+                'author' => $payload['author'] !== '' ? $payload['author'] : 'Sam',
+                'status' => $payload['status'],
+                'type' => 'default',
+                'is_top' => $payload['top'] ? 1 : 0,
+                'is_encrypt' => 0,
+                'password' => '',
+                'read_count' => 0,
+                'like_count' => 0,
+                'share_count' => 0,
+                'comment_count' => 0,
+                'config' => $this->articleConfig($payload),
+                'create_time' => $now,
+                'update_time' => $now,
+            ]);
+            $this->syncArticleLinks($id, $cateId, $tagIds);
+        });
+
+        return $this->ok(['article' => $this->findAdminArticle($id)]);
+    }
+
+    /** 编辑文章：正文 / 状态 / 分类 / 标签 / SEO 全部落库 */
+    public function updateArticle(string $id)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $row = $this->findArticleRow($id);
+        if ($row === []) {
+            return $this->fail('文章不存在', 404);
+        }
+        $payload = $this->articlePayload();
+        if ($payload === null) {
+            return $this->fail('请求数据格式错误');
+        }
+        if ($payload['title'] === '') {
+            return $this->fail('标题不能为空');
+        }
+        $cateId = $this->resolveCateId($payload['category']);
+        if ($cateId === '') {
+            return $this->fail('分类不存在或已隐藏');
+        }
+        $tagIds = $this->resolveTagIds($payload['tags']);
+        $oldCateId = (string) Db::name('article_cate')->where('article_id', $id)->value('cate_id');
+        $oldTagIds = Db::name('article_tag')->where('article_id', $id)->column('tag_id');
+
+        Db::transaction(function () use ($id, $row, $payload, $cateId, $tagIds, $oldCateId, $oldTagIds) {
+            $decoded = json_decode((string) ($row['config'] ?? ''), true);
+            Db::name('article')->where('id', $id)->update([
+                'title' => $payload['title'],
+                'abstract' => $payload['abstract'] !== '' ? $payload['abstract'] : $this->abstractFromContent($payload['content']),
+                'content' => $payload['content'],
+                'status' => $payload['status'],
+                'is_top' => $payload['top'] ? 1 : 0,
+                'config' => $this->articleConfig($payload, is_array($decoded) ? $decoded : []),
+                'update_time' => date('Y-m-d H:i:s'),
+            ]);
+            $this->syncArticleLinks($id, $cateId, $tagIds, $oldCateId, $oldTagIds);
+        });
+
+        return $this->ok(['article' => $this->findAdminArticle($id)]);
+    }
+
+    /** 删除文章：软删文章行并回收分类 / 标签计数 */
+    public function deleteArticle(string $id)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        if ($this->findArticleRow($id) === []) {
+            return $this->fail('文章不存在', 404);
+        }
+
+        Db::transaction(function () use ($id) {
+            Db::name('article')->where('id', $id)->update([
+                'delete_time' => date('Y-m-d H:i:s'),
+                'is_top' => 0,
+            ]);
+            $this->removeArticleLinks($id);
+        });
+
+        return $this->ok(['id' => $id]);
+    }
+
+    /** 列表页快速置顶 */
+    public function setArticleTop(string $id)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        if ($this->findArticleRow($id) === []) {
+            return $this->fail('文章不存在', 404);
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        $top = !empty($payload['top']);
+        Db::name('article')->where('id', $id)->update(['is_top' => $top ? 1 : 0]);
+        return $this->ok(['id' => $id, 'top' => $top]);
+    }
+
     /** 后台展示用：只给是否配置与接口地址 / 模型，密钥永不下发 */
     private function aiSettingsView(array $configs): array
     {
@@ -1172,6 +1298,156 @@ class Api extends BaseController
         return null;
     }
 
+    /** 文章写接口的统一入参解析与校验 */
+    private function articlePayload(): ?array
+    {
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return null;
+        }
+        $title = trim((string) ($payload['title'] ?? ''));
+        $content = (string) ($payload['content'] ?? '');
+        $category = trim((string) ($payload['category'] ?? ''));
+        $rawTags = $payload['tags'] ?? [];
+        if (is_string($rawTags)) {
+            $rawTags = preg_split('/[、,，]/', $rawTags) ?: [];
+        }
+        $tags = [];
+        foreach (is_array($rawTags) ? $rawTags : [] as $tag) {
+            $tag = trim((string) $tag);
+            if ($tag !== '' && !in_array($tag, $tags, true)) {
+                $tags[] = $tag;
+            }
+        }
+        $status = (string) ($payload['status'] ?? 'draft');
+        if (!in_array($status, ['published', 'draft', 'review', 'no_home'], true)) {
+            $status = 'draft';
+        }
+        $seoDescription = trim((string) ($payload['seoDescription'] ?? ''));
+        $keywords = trim((string) ($payload['keywords'] ?? ''));
+        if (mb_strlen($title) > 255 || mb_strlen($category) > 64
+            || mb_strlen($seoDescription) > 500 || mb_strlen($keywords) > 255) {
+            return null;
+        }
+
+        return [
+            'title' => $title,
+            'content' => $content,
+            'abstract' => trim((string) ($payload['abstract'] ?? '')),
+            'seoDescription' => $seoDescription,
+            'keywords' => $keywords,
+            'category' => $category,
+            'tags' => array_slice($tags, 0, 20),
+            'status' => $status,
+            'top' => !empty($payload['top']),
+            'author' => trim((string) ($payload['author'] ?? '')),
+        ];
+    }
+
+    private function findArticleRow(string $id): array
+    {
+        $row = Db::name('article')->where('id', $id)->whereNull('delete_time')->find();
+        return $row ? $row->toArray() : [];
+    }
+
+    private function resolveCateId(string $name): string
+    {
+        $row = Db::name('cate')->where('name', $name)->where('status', 1)->whereNull('delete_time')->find();
+        return $row ? (string) $row['id'] : '';
+    }
+
+    /** 标签按名称复用；软删过的标签直接恢复，避免撞 name 唯一键 */
+    private function resolveTagIds(array $names): array
+    {
+        $ids = [];
+        foreach ($names as $name) {
+            $row = Db::name('tag')->where('name', $name)->find();
+            if ($row) {
+                if ($row['delete_time'] !== null) {
+                    Db::name('tag')->where('id', $row['id'])->update(['delete_time' => null]);
+                }
+                $ids[] = (string) $row['id'];
+                continue;
+            }
+            $id = $this->uuid();
+            $now = date('Y-m-d H:i:s');
+            Db::name('tag')->insert([
+                'id' => $id,
+                'name' => $name,
+                'color' => '',
+                'article_count' => 0,
+                'create_time' => $now,
+                'update_time' => $now,
+            ]);
+            $ids[] = $id;
+        }
+        return $ids;
+    }
+
+    /** 重建文章的分类 / 标签关联，并同步两端的文章计数 */
+    private function syncArticleLinks(
+        string $id,
+        string $cateId,
+        array $tagIds,
+        string $oldCateId = '',
+        array $oldTagIds = []
+    ): void {
+        $this->removeArticleLinks($id, $oldCateId, $oldTagIds);
+
+        Db::name('cate')->where('id', $cateId)->inc('article_count')->update();
+        Db::name('article_cate')->insert(['article_id' => $id, 'cate_id' => $cateId]);
+        foreach ($tagIds as $tagId) {
+            Db::name('tag')->where('id', $tagId)->inc('article_count')->update();
+            Db::name('article_tag')->insert(['article_id' => $id, 'tag_id' => $tagId]);
+        }
+    }
+
+    /** 只删关联并回收计数；不传旧关联时从库里读 */
+    private function removeArticleLinks(string $id, string $cateId = '', array $tagIds = []): void
+    {
+        if ($cateId === '') {
+            $cateId = (string) Db::name('article_cate')->where('article_id', $id)->value('cate_id');
+        }
+        if ($tagIds === []) {
+            $tagIds = Db::name('article_tag')->where('article_id', $id)->column('tag_id');
+        }
+        if ($cateId !== '') {
+            Db::name('cate')->where('id', $cateId)->where('article_count', '>', 0)->dec('article_count')->update();
+        }
+        foreach ($tagIds as $tagId) {
+            Db::name('tag')->where('id', $tagId)->where('article_count', '>', 0)->dec('article_count')->update();
+        }
+        Db::name('article_cate')->where('article_id', $id)->delete();
+        Db::name('article_tag')->where('article_id', $id)->delete();
+    }
+
+    private function articleConfig(array $payload, array $existing = []): string
+    {
+        $existing['seoDescription'] = $payload['seoDescription'];
+        $existing['keywords'] = $payload['keywords'];
+        return json_encode($existing, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /** 编辑页没有摘要输入框：正文去掉 Markdown 标记后取前 160 字作为摘要 */
+    private function abstractFromContent(string $content): string
+    {
+        $plain = preg_replace('/!?\[([^\]]*)\]\([^)]*\)/', '$1', $content) ?? '';
+        $plain = preg_replace('/[#*`>~_|-]/u', '', $plain) ?? '';
+        $plain = strip_tags($plain);
+        $plain = preg_replace('/\s+/u', ' ', $plain) ?? '';
+        return mb_substr(trim($plain), 0, 160);
+    }
+
+    private function findAdminArticle(string $id): array
+    {
+        foreach ($this->articleRows() as $article) {
+            if ($article['id'] === $id) {
+                return $this->adminArticle($article);
+            }
+        }
+        return [];
+    }
+
     private function catePayload(): ?array
     {
         $payload = json_decode((string) $this->request->getContent(), true);
@@ -1590,24 +1866,27 @@ class Api extends BaseController
 
     private function adminArticles(): array
     {
-        return array_map(function ($article) {
-            return [
-                'id' => $article['id'],
-                'title' => $article['title'],
-                'content' => $article['content'] ?? '',
-                'seoDescription' => $article['seoDescription'] ?? '',
-                'keywords' => $article['keywords'] ?? '',
-                'category' => $article['cateList'][0]['name'] ?? '',
-                'tags' => array_column($article['tagList'], 'name'),
-                'author' => $article['author'] ?? '',
-                'status' => $article['status'],
-                'views' => (int) ($article['readCount'] ?? 0),
-                'likes' => (int) ($article['likeCount'] ?? 0),
-                'comments' => (int) ($article['commentCount'] ?? 0),
-                'date' => substr($article['createTime'], 0, 10),
-                'top' => !empty($article['isTop']),
-            ];
-        }, $this->articleRows());
+        return array_map(fn($article) => $this->adminArticle($article), $this->articleRows());
+    }
+
+    private function adminArticle(array $article): array
+    {
+        return [
+            'id' => $article['id'],
+            'title' => $article['title'],
+            'content' => $article['content'] ?? '',
+            'seoDescription' => $article['seoDescription'] ?? '',
+            'keywords' => $article['keywords'] ?? '',
+            'category' => $article['cateList'][0]['name'] ?? '',
+            'tags' => array_column($article['tagList'], 'name'),
+            'author' => $article['author'] ?? '',
+            'status' => $article['status'],
+            'views' => (int) ($article['readCount'] ?? 0),
+            'likes' => (int) ($article['likeCount'] ?? 0),
+            'comments' => (int) ($article['commentCount'] ?? 0),
+            'date' => substr($article['createTime'], 0, 10),
+            'top' => !empty($article['isTop']),
+        ];
     }
 
     private function adminCategories(): array
