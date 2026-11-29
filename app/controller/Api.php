@@ -92,7 +92,7 @@ class Api extends BaseController
         $data = [
             'profile' => $profile,
             'webConfig' => $webConfig,
-            'statis' => $configs['statis'] ?? [],
+            'statis' => $this->statis($configs),
             'siteStartDate' => $configs['site_start_date'] ?? '',
             'typedWords' => $configs['typed_words'] ?? [],
             'emojiBag' => $configs['emoji_bag'] ?? [],
@@ -145,7 +145,7 @@ class Api extends BaseController
                 return [
                     'profile' => $profileData['profile'],
                     'webConfig' => $profileData['webConfig'],
-                    'statis' => $configs['statis'] ?? [],
+                    'statis' => $this->statis($configs),
                     'siteStartDate' => $configs['site_start_date'] ?? '',
                     'typedWords' => $configs['typed_words'] ?? [],
                     'emojiBag' => $configs['emoji_bag'] ?? [],
@@ -178,7 +178,7 @@ class Api extends BaseController
                 return ['tagList' => $this->tagList(), 'articleList' => $this->articleRows()];
             case 'data':
                 return [
-                    'statis' => $configs['statis'] ?? [],
+                    'statis' => $this->statis($configs),
                     'siteStartDate' => $configs['site_start_date'] ?? '',
                     'cateList' => $this->cateTree($this->rows('cate')),
                     'tagList' => $this->tagList(),
@@ -1609,6 +1609,42 @@ class Api extends BaseController
             $result[$name] = $decoded;
         }
         return $result;
+    }
+
+    /**
+     * 站点统计：按业务表实时计算，不再读 bs_config 里的静态快照。
+     * 字数统计剥离 Markdown 标记与空白后按 UTF-8 字符计；运行天数从建站时间推算。
+     */
+    private function statis(array $configs): array
+    {
+        $count = fn(string $table): int => (int) Db::name($table)->whereNull('delete_time')->count();
+        $contents = Db::name('article')->whereNull('delete_time')->column('content');
+        $words = 0;
+        foreach ($contents as $content) {
+            $plain = strip_tags((string) $content);
+            $plain = preg_replace('/[#*`>_~|\[\]()!-]/u', '', $plain) ?? '';
+            $plain = preg_replace('/\s+/u', '', $plain) ?? '';
+            $words += mb_strlen($plain, 'UTF-8');
+        }
+
+        $runDays = 0;
+        $start = (string) ($configs['site_start_date'] ?? '');
+        if ($start !== '') {
+            $timestamp = strtotime($start);
+            if ($timestamp !== false) {
+                $runDays = max(0, (int) floor((time() - $timestamp) / 86400));
+            }
+        }
+
+        return [
+            'articleCount' => $count('article'),
+            'commentCount' => $count('comment'),
+            'cateCount' => $count('cate'),
+            'friendCount' => $count('link'),
+            'tagCount' => $count('tag'),
+            'totalWords' => $words,
+            'runDays' => $runDays,
+        ];
     }
 
     private function camel(array $row): array
