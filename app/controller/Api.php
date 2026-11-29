@@ -1328,6 +1328,59 @@ class Api extends BaseController
     }
 
     /**
+     * 后台「轮播图管理」真实 CRUD 落库：整表 upsert bs_config.swiper。
+     * 轮播是配置型 JSON 数组，没有独立表，因此按整数组覆盖写入。
+     */
+    public function saveSlides()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $rows = $payload['slides'] ?? $payload;
+        if (!is_array($rows)) {
+            return $this->fail('轮播数据格式错误');
+        }
+
+        $slides = [];
+        foreach (array_values($rows) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $title = trim((string) ($row['title'] ?? ''));
+            $image = trim((string) ($row['image'] ?? ''));
+            $url = trim((string) ($row['url'] ?? ''));
+            if ($title === '' && $image === '') {
+                continue;
+            }
+            $id = trim((string) ($row['id'] ?? ''));
+            $slides[] = [
+                'id' => $id !== '' ? $id : $this->uuid(),
+                'title' => $title,
+                'image' => $image,
+                'url' => $url !== '' ? $url : '/',
+            ];
+        }
+
+        $encoded = json_encode($slides, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (Db::name('config')->where('name', 'swiper')->find()) {
+            Db::name('config')->where('name', 'swiper')->update(['value' => $encoded]);
+        } else {
+            Db::name('config')->insert([
+                'id' => $this->uuid(),
+                'name' => 'swiper',
+                'value' => $encoded,
+                'update_time' => date('Y-m-d H:i:s'),
+            ]);
+        }
+
+        return $this->ok(['saved' => count($slides), 'swiper' => $slides]);
+    }
+
+    /**
      * 后台「简历管理」真实 CRUD 落库：按区块 upsert bs_resume。
      * 前端传入 camelCase 区块名，与 /api/admin/resume 返回的 resumeData 一致。
      */

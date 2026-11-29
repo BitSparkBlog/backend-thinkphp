@@ -27,6 +27,7 @@ Route::get('image/:path', 'api/serveImage')->pattern(['path' => '[\w\-\.\/]+']);
 Route::get('uploads/:path', 'api/serveImage')->pattern(['path' => '[\w\-\.\/]+']);
 Route::put('api/admin/about', 'api/saveAbout');
 Route::put('api/admin/resume', 'api/saveResume');
+Route::put('api/admin/slides', 'api/saveSlides');
 // 账号管理：须放在通配 admin/:section 之前，避免被当作普通 section
 Route::get('api/admin/accounts', 'api/accounts');
 Route::post('api/admin/account', 'api/createAccount');
