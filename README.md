@@ -1,77 +1,131 @@
-![](https://www.thinkphp.cn/uploads/images/20230630/300c856765af4d8ae758c503185f8739.png)
+<div align="center">
 
-ThinkPHP 8
-===============
+![BitSpark Logo](bitspark.png)
 
-## 特性
+# BitSpark Blog API
 
-* 基于PHP`8.0+`重构
-* 升级`PSR`依赖
-* 依赖`think-orm`3.0+版本
-* 全新的`think-dumper`服务，支持远程调试
-* 支持`6.0`/`6.1`无缝升级
+BitSpark 博客的后端服务，基于 ThinkPHP 8 构建，为前端站点与 superadmin 控制台提供统一数据接口。
 
-> ThinkPHP8的运行环境要求PHP8.0+
+</div>
 
-现在开始，你可以使用官方提供的[ThinkChat](https://chat.topthink.com/)，让你在学习ThinkPHP的旅途中享受私人AI助理服务！
+## 技术栈
 
-![](https://www.topthink.com/uploads/assistant/20230630/4d1a3f0ad2958b49bb8189b7ef824cb0.png)
+- PHP 8.0+
+- ThinkPHP 8 / think-orm 3.x
+- MySQL 5.7+，字符集 `utf8mb4`
+- 主键统一使用 UUID，表前缀 `bs_`，字段使用 `snake_case`
 
-ThinkPHP生态服务由[顶想云](https://www.topthink.com)（TOPThink Cloud）提供，为生态提供专业的开发者服务和价值之选。
+## 目录结构
 
-## 文档
+```text
+app/
+  controller/Api.php     统一接口控制器
+  middleware/Cors.php    跨域中间件
+config/                  应用、数据库、缓存等配置
+database/
+  schema.sql             24 张表结构
+  seed.sql               种子数据（INSERT IGNORE，可重复导入）
+route/app.php            API 路由注册
+public/                  Web 入口
+```
 
-[完全开发手册](https://doc.thinkphp.cn)
+## 快速开始
 
+### 1. 安装依赖
 
-## 赞助
+```bash
+composer install
+```
 
-全新的[赞助计划](https://www.thinkphp.cn/sponsor)可以让你通过我们的网站、手册、欢迎页及GIT仓库获得巨大曝光，同时提升企业的品牌声誉，也更好保障ThinkPHP的可持续发展。
+确认 PHP 已启用 `pdo_mysql` 扩展。
 
-[![](https://www.thinkphp.cn/sponsor/special.svg)](https://www.thinkphp.cn/sponsor/special)
+### 2. 配置数据库
 
-[![](https://www.thinkphp.cn/sponsor.svg)](https://www.thinkphp.cn/sponsor)
+在根目录创建 `.env`（该文件已加入 `.gitignore`，不会提交）：
 
-## 安装
+```ini
+APP_DEBUG = true
 
-~~~
-composer create-project topthink/think tp
-~~~
+DB_TYPE = mysql
+DB_HOST = 127.0.0.1
+DB_NAME = bitspark
+DB_USER = root
+DB_PASS = your_password
+DB_PORT = 3306
+DB_CHARSET = utf8mb4
+DB_PREFIX = bs_
+```
 
-启动服务
+### 3. 初始化数据
 
-~~~
-cd tp
+```bash
+mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS bitspark DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+mysql -u root -p bitspark < database/schema.sql
+mysql -u root -p bitspark < database/seed.sql
+```
+
+### 4. 启动服务
+
+```bash
 php think run
-~~~
+```
 
-然后就可以在浏览器中访问
+服务默认监听 `http://127.0.0.1:8000`。前端 Vite 已将 `/api` 代理到该地址。
 
-~~~
-http://localhost:8000
-~~~
+## API 接口
 
-如果需要更新框架使用
-~~~
-composer update topthink/framework
-~~~
+所有接口统一返回：
 
-## 命名规范
+```json
+{ "code": 0, "message": "ok", "data": {} }
+```
 
-`ThinkPHP`遵循PSR-2命名规范和PSR-4自动加载规范。
+`code = 0` 表示成功；非 0 表示失败，`message` 为错误说明。接口数据为空时返回空数组或空对象，前端不使用虚拟数据兜底。
 
-## 参与开发
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/bootstrap` | 一次性返回全部站点数据，含前台内容与后台派生数据 |
+| `GET` | `/api/captcha` | 生成图片验证码，返回 `{ id, image }`，`image` 为 SVG data URI |
+| `POST` | `/api/login` | 管理员登录，需携带验证码 |
+| `GET` | `/api/:resource` | 读取单张业务表 |
+| `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
 
-直接提交PR或者Issue即可
+登录请求体：
 
-## 版权信息
+```json
+{
+  "username": "admin",
+  "password": "admin123",
+  "captchaId": "接口返回的验证码 id",
+  "captcha": "ABCD"
+}
+```
 
-ThinkPHP遵循Apache2开源协议发布，并提供免费使用。
+验证码为 4 位字符，缓存 5 分钟，校验后立即失效，防止重放。
 
-本项目包含的第三方源码和二进制文件之版权信息另行标注。
+资源接口白名单：`admin_user`、`article`、`cate`、`tag`、`comment`、`wall`、`echo`、`record`、`record_comment`、`album`、`photo`、`link`、`sponsor_tier`、`sponsor_record`、`brand_partner`、`footprint`、`milestone`、`equipment`、`rss`、`config`、`about_section`、`resume`。
 
-版权所有Copyright © 2006-2024 by ThinkPHP (http://thinkphp.cn) All rights reserved。
+全局已启用 CORS，允许跨域访问。使用 `php think route:list` 可查看已注册路由。
 
-ThinkPHP® 商标和著作权所有者为上海顶想信息科技有限公司。
+## 数据库
 
-更多细节参阅 [LICENSE.txt](LICENSE.txt)
+共 24 张表，按业务分组：
+
+- 权限：管理员
+- 内容：文章、分类、标签及关联表、评论
+- 互动：留言、回声、闪念及评论
+- 展示：相册、照片、友链、赞助档位、赞助记录、品牌、足迹、里程碑、装备、RSS
+- 配置：站点配置、关于我分段、简历分段
+
+UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数字ID}")`，保证相同源数据可稳定重建关联关系。
+
+种子数据内置账号 `admin` 与 `editor`，口令均为 `admin123`。**仅用于本地开发，生产环境务必更换口令。**
+
+## 当前限制
+
+- 后台页面的增删改仍在前端本地进行，尚未提供写接口。
+- 接口仅提供读取与登录认证，未实现 token 鉴权中间件。
+
+## 许可
+
+基于 ThinkPHP 8，遵循 Apache-2.0 开源协议。详见 [LICENSE.txt](LICENSE.txt)。
