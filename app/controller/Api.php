@@ -242,7 +242,10 @@ class Api extends BaseController
             case 'links':
                 return ['adminLinks' => $this->adminLinks()];
             case 'settings':
-                return ['adminSettings' => $this->adminSettings($configs)];
+                return [
+                    'adminSettings' => $this->adminSettings($configs),
+                    'adminAiSettings' => $this->aiSettingsView($configs),
+                ];
             case 'slides':
                 return ['swiper' => $configs['swiper'] ?? []];
             case 'resume':
@@ -362,9 +365,10 @@ class Api extends BaseController
         ]);
     }
 
-    /** 保存显示 / 互动 / 页脚三组配置，按组写回各自的配置项 */
     /**
-     * AI 编写：服务端代理 OpenAI 兼容的 chat/completions，密钥只留在后端 .env
+     * AI 编写：服务端代理 OpenAI 兼容的 chat/completions。
+     * 接口地址 / 模型 / 密钥来自后台「系统设置 → AI 编写」；密钥加密存于数据库，
+     * 仅在服务端解密后用于请求上游，绝不下发前端。旧 .env 仅作迁移兜底。
      */
     public function aiWrite()
     {
@@ -390,12 +394,22 @@ class Api extends BaseController
             return $this->fail('不支持的写作模式');
         }
 
-        $apiKey = trim((string) env('AI_API_KEY', ''));
+        $ai = $this->aiConfig();
+        $apiKey = $ai['apiKey'];
         if ($apiKey === '') {
-            return $this->fail('未配置 AI_API_KEY，请在后端 .env 中设置', 503);
+            // 迁移兜底：旧版把密钥写在 .env；占位符不算有效配置
+            $envKey = trim((string) env('AI_API_KEY', ''));
+            if ($envKey !== '' && $envKey !== 'your-api-key') {
+                $apiKey = $envKey;
+            }
         }
-        $baseUrl = rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
-        $model = trim((string) env('AI_MODEL', 'deepseek-chat'));
+        if ($apiKey === '') {
+            return $this->fail('未配置 API 密钥，请在后台「系统设置 → AI 编写」中填写', 503);
+        }
+        $baseUrl = $ai['baseUrl'] !== ''
+            ? $ai['baseUrl']
+            : rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
+        $model = $ai['model'] !== '' ? $ai['model'] : trim((string) env('AI_MODEL', 'deepseek-chat'));
 
         $system = match ($mode) {
             'outline' => '你是技术博客编辑。根据标题和写作要求输出 Markdown 格式的文章大纲，使用 ## / ### 标题和 - 列表，不要写完整段落，不要包裹代码块，不要解释。',
@@ -429,6 +443,141 @@ class Api extends BaseController
         }
 
         return $this->ok(['content' => $text]);
+    }
+
+    /** 保存 AI 编写配置：密钥加密写入 bs_config.ai，接口地址与模型明文存储 */
+    public function saveAiSettings()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $baseUrl = rtrim(trim((string) ($payload['baseUrl'] ?? '')), '/');
+        if ($baseUrl !== '') {
+            $parts = parse_url($baseUrl);
+            if (!is_array($parts) || !in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)
+                || filter_var($baseUrl, FILTER_VALIDATE_URL) === false) {
+                return $this->fail('接口地址必须是合法的 http / https URL');
+            }
+        }
+        if ($baseUrl === '') {
+            $baseUrl = rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
+        }
+        $model = trim((string) ($payload['model'] ?? ''));
+        if ($model === '') {
+            $model = trim((string) env('AI_MODEL', 'deepseek-chat'));
+        }
+        if (mb_strlen($model) > 100) {
+            return $this->fail('模型名称不能超过 100 字');
+        }
+
+        $configs = $this->configs();
+        $stored = is_array($configs['ai'] ?? null) ? $configs['ai'] : [];
+        $cipher = (string) ($stored['apiKey'] ?? '');
+        // 留空 = 保持原有密钥；勾选清除 = 删除；填入新值 = 覆盖（均不回传明文）
+        if (($payload['clearApiKey'] ?? false) === true) {
+            $cipher = '';
+        } elseif (trim((string) ($payload['apiKey'] ?? '')) !== '') {
+            try {
+                $cipher = $this->encryptAiKey(trim((string) $payload['apiKey']));
+            } catch (\Throwable $e) {
+                return $this->fail($e->getMessage(), 500);
+            }
+        }
+
+        $value = json_encode([
+            'apiKey' => $cipher,
+            'baseUrl' => $baseUrl,
+            'model' => $model,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (Db::name('config')->where('name', 'ai')->find()) {
+            Db::name('config')->where('name', 'ai')->update(['value' => $value]);
+        } else {
+            Db::name('config')->insert([
+                'id' => $this->uuid(),
+                'name' => 'ai',
+                'value' => $value,
+                'update_time' => date('Y-m-d H:i:s'),
+            ]);
+        }
+
+        return $this->ok(['aiSettings' => $this->aiSettingsView(['ai' => [
+            'apiKey' => $cipher,
+            'baseUrl' => $baseUrl,
+            'model' => $model,
+        ]])]);
+    }
+
+    /** 后台展示用：只给是否配置与接口地址 / 模型，密钥永不下发 */
+    private function aiSettingsView(array $configs): array
+    {
+        $ai = is_array($configs['ai'] ?? null) ? $configs['ai'] : [];
+        return [
+            // 密文存在但无法解密（例如更换 JWT_SECRET）时按未配置处理，避免界面误报 READY
+            'configured' => $this->decryptAiKey(trim((string) ($ai['apiKey'] ?? ''))) !== '',
+            'baseUrl' => (string) ($ai['baseUrl'] ?? ''),
+            'model' => (string) ($ai['model'] ?? ''),
+        ];
+    }
+
+    /** 读取并解密 AI 配置；解密失败按未配置处理 */
+    private function aiConfig(): array
+    {
+        $configs = $this->configs();
+        $ai = is_array($configs['ai'] ?? null) ? $configs['ai'] : [];
+        return [
+            'apiKey' => $this->decryptAiKey((string) ($ai['apiKey'] ?? '')),
+            'baseUrl' => trim((string) ($ai['baseUrl'] ?? '')),
+            'model' => trim((string) ($ai['model'] ?? '')),
+        ];
+    }
+
+    /** 加密密钥从服务端 JWT_SECRET 派生（域分离），不落库、不下发 */
+    private function aiEncryptionKey(): string
+    {
+        $secret = trim((string) env('JWT_SECRET', ''));
+        return $secret === '' ? '' : hash_hmac('sha256', 'bitspark:ai:api-key:v1', $secret, true);
+    }
+
+    /** AES-256-GCM：base64(12 字节 IV + 16 字节 TAG + 密文) */
+    private function encryptAiKey(string $plain): string
+    {
+        $key = $this->aiEncryptionKey();
+        if ($key === '' || !function_exists('openssl_encrypt')) {
+            throw new \RuntimeException('服务端缺少加密环境（JWT_SECRET / openssl），无法保存密钥');
+        }
+        $iv = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        if ($cipher === false || strlen($tag) !== 16) {
+            throw new \RuntimeException('密钥加密失败');
+        }
+        return base64_encode($iv . $tag . $cipher);
+    }
+
+    private function decryptAiKey(string $payload): string
+    {
+        $key = $this->aiEncryptionKey();
+        if ($key === '' || $payload === '' || !function_exists('openssl_decrypt')) {
+            return '';
+        }
+        $binary = base64_decode($payload, true);
+        if ($binary === false || strlen($binary) < 29) {
+            return '';
+        }
+        $plain = openssl_decrypt(
+            substr($binary, 28),
+            'aes-256-gcm',
+            $key,
+            OPENSSL_RAW_DATA,
+            substr($binary, 0, 12),
+            substr($binary, 12, 16)
+        );
+        return $plain === false ? '' : $plain;
     }
 
     /** 发送 JSON POST：优先 cURL，缺失扩展时退回 stream */
@@ -1334,6 +1483,7 @@ class Api extends BaseController
 
     private function adminData(): array
     {
+        $configs = $this->configs();
         return [
             'adminStats' => $this->adminStats(),
             'trafficTrend' => $this->trafficTrend(),
@@ -1346,7 +1496,8 @@ class Api extends BaseController
             'adminAlbums' => $this->adminAlbums(),
             'adminLinks' => $this->adminLinks(),
             'adminActivities' => $this->adminActivities(),
-            'adminSettings' => $this->adminSettings($this->configs()),
+            'adminSettings' => $this->adminSettings($configs),
+            'adminAiSettings' => $this->aiSettingsView($configs),
         ];
     }
 

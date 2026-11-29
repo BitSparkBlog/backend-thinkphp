@@ -152,15 +152,13 @@ php think run
 
 全局已启用 CORS，允许跨域访问。使用 `php think route:list` 可查看已注册路由。
 
-文章编辑器工具栏的「AI 编写」需要 `.env` 配置，密钥只留在服务端、不下发前端：
+文章编辑器工具栏的「AI 编写」在后台「系统设置 → AI 编写」面板配置 API Key、接口地址与模型，保存后写入 `bs_config.ai`：
 
-```ini
-AI_API_KEY = your-api-key
-AI_BASE_URL = https://api.deepseek.com/v1
-AI_MODEL = deepseek-chat
-```
-
-任意 OpenAI 兼容服务均可：`AI_BASE_URL` 填到 `/v1` 为止（例如 DeepSeek、通义、Kimi、OpenAI），`AI_MODEL` 填对应模型名。未配置 `AI_API_KEY` 时接口返回明确错误，编辑器不会发出无效请求。
+- API Key 使用 AES-256-GCM 加密存储，加密密钥由 `.env` 的 `JWT_SECRET` 派生，不下发前端；接口只返回「是否已配置」，不返回明文。
+- 接口地址填到 `/v1` 为止（例如 DeepSeek、通义、Kimi、OpenAI），模型填对应模型名；任意 OpenAI 兼容服务均可。
+- 未填写密钥时编辑器会收到明确错误提示，不会发出无效请求。API Key 留空表示保持原值，勾选「清除密钥」才会删除。
+- 旧库执行 `database/migration_ai_settings.sql` 补齐配置行；历史 `.env` 中的 `AI_API_KEY / AI_BASE_URL / AI_MODEL` 仅作迁移兜底（占位符 `your-api-key` 无效），建议迁移后删除。
+- 更换 `JWT_SECRET` 会导致已存密文无法解密，需要重新填写一次 API Key。
 
 ## 数据库
 
