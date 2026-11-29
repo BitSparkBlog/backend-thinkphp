@@ -688,7 +688,6 @@ class Api extends BaseController
                 'items' => [
                     ['key' => 'siteName', 'label' => '站点名称', 'type' => 'text', 'value' => $webConfig['title'] ?? ''],
                     ['key' => 'siteDesc', 'label' => '站点描述', 'type' => 'text', 'value' => $webConfig['subtitle'] ?? ''],
-                    ['key' => 'author', 'label' => '作者', 'type' => 'text', 'value' => $webConfig['name'] ?? ''],
                     ['key' => 'icp', 'label' => 'ICP 备案号', 'type' => 'text', 'value' => $webConfig['beian'][0]['label'] ?? ''],
                 ],
             ],
