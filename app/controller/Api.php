@@ -1195,23 +1195,8 @@ class Api extends BaseController
                 $icon = trim((string) ($entry['icon'] ?? ''));
                 $technologyList[] = ['name' => $name, 'icon' => $icon !== '' ? $icon : 'vuejs'];
             }
-            $techData = [
-                'value' => json_encode($technologyList, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                'update_time' => date('Y-m-d H:i:s'),
-            ];
-            // 清空业务数据后 about_section 可能没有 technology 行，update 会影响 0 行，
-            // 必须在保存时补建，否则刷新后列表又变空。
-            $techRow = Db::name('about_section')->where('section', 'technology')->find();
-            if ($techRow) {
-                Db::name('about_section')->where('section', 'technology')->update($techData);
-            } else {
-                Db::name('about_section')->insert(array_merge([
-                    'id' => $this->uuid(),
-                    'section' => 'technology',
-                    'title' => '技术栈',
-                    'sort' => 0,
-                ], $techData));
-            }
+            // 清空业务数据后 about_section 可能没有 technology 行，统一 upsert 补建
+            $this->upsertAboutSection('technologyList', $technologyList);
         }
         if ($technologyList === null) {
             $technologyList = (array) ($this->about()['technologyList'] ?? []);
@@ -1240,6 +1225,106 @@ class Api extends BaseController
             'webConfig' => $current,
             'technologyList' => $technologyList,
         ]));
+    }
+
+    /**
+     * 后台「关于我」真实 CRUD 落库：按区块 upsert bs_about_section。
+     * 前端传入 camelCase 区块名，与 /api/admin/profile 返回的 about 保持一致。
+     */
+    public function saveAbout()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $sections = (isset($payload['sections']) && is_array($payload['sections'])) ? $payload['sections'] : $payload;
+
+        $listKeys = ['characterList', 'goalList', 'technologyList', 'mapMarkers'];
+        $objectKeys = ['infoOne', 'infoTwo', 'mbti', 'projectList'];
+        $saved = [];
+        foreach (array_merge($listKeys, $objectKeys) as $key) {
+            if (!array_key_exists($key, $sections)) {
+                continue;
+            }
+            $value = $sections[$key];
+            if (!is_array($value)) {
+                return $this->fail('区块 ' . $key . ' 数据格式错误');
+            }
+            if (in_array($key, $listKeys, true)) {
+                $value = array_values(array_filter($value, 'is_array'));
+                foreach ($value as &$item) {
+                    if (!isset($item['id']) || $item['id'] === '') {
+                        $item['id'] = $this->uuid();
+                    }
+                }
+                unset($item);
+            } elseif ($key === 'projectList') {
+                $items = array_values(array_filter((array) ($value['items'] ?? []), 'is_array'));
+                foreach ($items as &$item) {
+                    if (!isset($item['id']) || $item['id'] === '') {
+                        $item['id'] = $this->uuid();
+                    }
+                }
+                unset($item);
+                $categories = array_values(array_filter(
+                    array_map('strval', (array) ($value['categories'] ?? [])),
+                    fn($name) => trim($name) !== ''
+                ));
+                $value = ['categories' => $categories, 'items' => $items];
+            }
+            $this->upsertAboutSection($key, $value);
+            $saved[] = $key;
+        }
+        if ($saved === []) {
+            return $this->fail('没有需要保存的区块');
+        }
+
+        return $this->ok(['saved' => $saved, 'about' => $this->about()]);
+    }
+
+    /** about_section 区块统一 upsert，缺行时补建，避免清空数据后保存静默失败 */
+    private function upsertAboutSection(string $section, array $value): void
+    {
+        $map = [
+            'infoOne' => 'info_one',
+            'infoTwo' => 'info_two',
+            'character' => 'character',
+            'characterList' => 'character',
+            'mbti' => 'mbti',
+            'goalList' => 'goals',
+            'technologyList' => 'technology',
+            'projectList' => 'projects',
+            'mapMarkers' => 'map_markers',
+        ];
+        $dbSection = $map[$section] ?? $section;
+        $titles = [
+            'info_one' => '个人卡片',
+            'info_two' => '关于我简介',
+            'character' => '性格特征',
+            'mbti' => 'MBTI',
+            'goals' => '年度目标',
+            'technology' => '技术栈',
+            'projects' => '项目展示',
+            'map_markers' => '地图坐标',
+        ];
+        $data = [
+            'value' => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'update_time' => date('Y-m-d H:i:s'),
+        ];
+        $row = Db::name('about_section')->where('section', $dbSection)->find();
+        if ($row) {
+            Db::name('about_section')->where('section', $dbSection)->update($data);
+            return;
+        }
+        Db::name('about_section')->insert(array_merge([
+            'id' => $this->uuid(),
+            'section' => $dbSection,
+            'title' => $titles[$dbSection] ?? $dbSection,
+            'sort' => 0,
+        ], $data));
     }
 
     public function saveProfile()
@@ -2751,13 +2836,22 @@ class Api extends BaseController
                 $webConfig[$key] = $profile[$key];
             }
         }
-        if (isset($profile['name']) && isset($about['infoOne'])) {
-            $about['infoOne']['name'] = $profile['name'];
-            $about['infoOne']['avatar'] = $profile['avatar'] ?? ($about['infoOne']['avatar'] ?? '');
-            $about['infoOne']['signature'] = $profile['signature'] ?? ($about['infoOne']['signature'] ?? '');
-            $about['infoOne']['tags'] = $profile['tags'] ?? ($about['infoOne']['tags'] ?? []);
+        // about_section 被清空时仍用个人资料兜底生成个人卡，/my 不应整页空白
+        if (!isset($about['infoOne']) || !is_array($about['infoOne'])) {
+            $about['infoOne'] = [];
         }
-        if (isset($profile['mbtiType']) && isset($about['mbti'])) {
+        foreach (['name', 'avatar', 'signature', 'tags'] as $key) {
+            if (isset($profile[$key])) {
+                $about['infoOne'][$key] = $profile[$key];
+            }
+        }
+        if (empty($about['infoOne']['social']) && !empty($webConfig['social']) && is_array($webConfig['social'])) {
+            $about['infoOne']['social'] = $webConfig['social'];
+        }
+        if (!isset($about['mbti']) || !is_array($about['mbti'])) {
+            $about['mbti'] = [];
+        }
+        if (isset($profile['mbtiType'])) {
             $about['mbti']['type'] = $profile['mbtiType'];
             $about['mbti']['title'] = $profile['mbtiTitle'] ?? ($about['mbti']['title'] ?? '');
         }

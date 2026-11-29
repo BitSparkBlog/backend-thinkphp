@@ -25,6 +25,7 @@ Route::get('api/site/:section', 'api/siteSection');
 // 图片访问：原图私有存储，链接访问时由服务端动态叠加水印
 Route::get('image/:path', 'api/serveImage')->pattern(['path' => '[\w\-\.\/]+']);
 Route::get('uploads/:path', 'api/serveImage')->pattern(['path' => '[\w\-\.\/]+']);
+Route::put('api/admin/about', 'api/saveAbout');
 // 账号管理：须放在通配 admin/:section 之前，避免被当作普通 section
 Route::get('api/admin/accounts', 'api/accounts');
 Route::post('api/admin/account', 'api/createAccount');
