@@ -96,6 +96,7 @@ php think run
 | `PUT` | `/api/config/profile` | 保存统一个人资料（需 JWT），字段白名单：姓名、头像、年龄、职位、角色、所在地、邮箱、GitHub、电话、签名、简介、标签、MBTI |
 | `PUT` | `/api/config/brand` | 保存品牌标识（需 JWT），字段白名单：`logo` / `logoDark` / `favicon` |
 | `PUT` | `/api/config/site` | 保存网站设置（需 JWT），字段白名单：`title` / `subtitle` / `seoDescription` / `keywords` / `icp`；前四项写入 `web_config`，`icp` 写入 `beian[0].label`，前端同步页面 title 与 meta description/keywords |
+| `PUT` | `/api/config/settings` | 保存显示 / 互动 / 页脚三组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`，footer 写 `web_config` 的 `footer` / `powered` / `social[GitHub].url`；返回保存后的 groups 与 webConfig |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon`，表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/<type>/<uuid>.<ext>" }` |
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |

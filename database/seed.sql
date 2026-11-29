@@ -2387,7 +2387,7 @@ INSERT IGNORE INTO `bs_config` (`id`, `name`, `value`, `update_time`) VALUES
   ('186aad12-4958-5cbf-a575-5718f8e5f456', 'typed_words', '["互联网从不缺乏天才, 而努力才是最终的入场券!","有些梦虽然遥不可及，但并不是不可能实现!","再渺小的星光，也有属于他的光芒!"]', '2026-11-29 12:00:00'),
   ('bc6f35ab-21a3-58cd-bbea-0a76a646d416', 'emoji_bag', '["😀","😂","🤔","🔥","✨","🎉","❤️","💯","👍","🙏"]', '2026-11-29 12:00:00'),
   ('8d3adf9e-c98c-50af-b087-a925ce01c406', 'site_start_date', '"2021-06-18"', '2026-11-29 12:00:00'),
-  ('e24fb8ae-a08f-5811-ae56-6c57b1dd7bf3', 'theme', '{"primary":"#e63946","radius":0,"shadow":false,"grid":true}', '2026-11-29 12:00:00'),
+  ('e24fb8ae-a08f-5811-ae56-6c57b1dd7bf3', 'theme', '{"primary":"#e63946","radius":0,"shadow":false,"grid":true,"dark":false,"transition":true,"fullImage":false,"pageSize":5}', '2026-11-29 12:00:00'),
   ('28a52c40-4b69-5cb7-a164-d3930e6cc2b9', 'interaction', '[{"key":"commentReview","label":"评论先审后发","type":"switch","value":true},{"key":"messageReview","label":"留言先审后发","type":"switch","value":false},{"key":"linkReview","label":"友链先审后发","type":"switch","value":true},{"key":"antiSpam","label":"垃圾内容过滤","type":"switch","value":true}]', '2026-11-29 12:00:00'),
   ('978fba2b-664d-56f3-8a02-6db2177724f0', 'profile', '{"name":"比特君","avatar":"/images/sam.png","age":"26 岁","title":"前端开发工程师","role":"全栈开发者","location":"广东 深圳","email":"hello@bitspark.dev","github":"https://github.com/bitspark","phone":"138-0000-0000","signature":"让每一比特都迸发火花","bio":"写点代码，也写点生活。记录前端工程化、交互设计与踩过的坑。","tags":["前端开发","开源爱好者","摄影","咖啡"],"mbtiType":"ENFJ","mbtiTitle":"主人公"}', '2026-11-29 12:00:00');
 

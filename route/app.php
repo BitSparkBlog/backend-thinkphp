@@ -7,6 +7,7 @@ Route::get('api/me', 'api/me');
 Route::put('api/config/profile', 'api/saveProfile');
 Route::put('api/config/brand', 'api/saveBrand');
 Route::put('api/config/site', 'api/saveSite');
+Route::put('api/config/settings', 'api/saveSettings');
 Route::post('api/upload/avatar', 'api/uploadAvatar');
 Route::post('api/upload/:type', 'api/uploadBrand');
 Route::post('api/cate', 'api/createCate');

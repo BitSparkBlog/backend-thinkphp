@@ -358,6 +358,102 @@ class Api extends BaseController
         ]);
     }
 
+    /** 保存显示 / 互动 / 页脚三组配置，按组写回各自的配置项 */
+    public function saveSettings()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload) || !isset($payload['groups']) || !is_array($payload['groups'])) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $configs = $this->configs();
+        $theme = $configs['theme'] ?? [];
+        $interaction = $configs['interaction'] ?? [];
+        $webConfig = $configs['web_config'] ?? [];
+        $allowed = ['display', 'interaction', 'footer'];
+
+        foreach ($payload['groups'] as $group) {
+            $key = is_array($group) ? ($group['key'] ?? '') : '';
+            if (!in_array($key, $allowed, true)) {
+                continue;
+            }
+            $items = is_array($group) ? ($group['items'] ?? []) : [];
+            if (!is_array($items)) {
+                continue;
+            }
+
+            if ($key === 'display') {
+                foreach ($items as $item) {
+                    $itemKey = is_array($item) ? ($item['key'] ?? '') : '';
+                    $value = is_array($item) ? ($item['value'] ?? null) : null;
+                    if ($itemKey === 'dark' || $itemKey === 'fullImage' || $itemKey === 'themeTransition') {
+                        $theme[$itemKey === 'themeTransition' ? 'transition' : $itemKey] = (bool) $value;
+                    } elseif ($itemKey === 'pageSize') {
+                        $theme['pageSize'] = max(1, (int) $value);
+                    }
+                }
+            } elseif ($key === 'interaction') {
+                $next = [];
+                foreach ($items as $item) {
+                    if (!is_array($item) || !isset($item['key'])) {
+                        continue;
+                    }
+                    $next[] = [
+                        'key' => (string) $item['key'],
+                        'label' => (string) ($item['label'] ?? ''),
+                        'type' => (string) ($item['type'] ?? 'switch'),
+                        'value' => $item['value'] ?? false,
+                    ];
+                }
+                $interaction = $next;
+            } else {
+                foreach ($items as $item) {
+                    $itemKey = is_array($item) ? ($item['key'] ?? '') : '';
+                    $value = is_array($item) ? (string) ($item['value'] ?? '') : '';
+                    if ($itemKey === 'copyright') {
+                        $webConfig['footer'] = $value;
+                    } elseif ($itemKey === 'powered') {
+                        $webConfig['powered'] = $value;
+                    } elseif ($itemKey === 'github') {
+                        $social = $webConfig['social'] ?? [];
+                        if (!is_array($social)) {
+                            $social = [];
+                        }
+                        $matched = false;
+                        foreach ($social as &$entry) {
+                            if (is_array($entry) && strtolower((string) ($entry['name'] ?? '')) === 'github') {
+                                $entry['url'] = $value;
+                                $matched = true;
+                            }
+                        }
+                        unset($entry);
+                        if (!$matched) {
+                            $social[] = ['name' => 'GitHub', 'url' => $value, 'icon' => 'github'];
+                        }
+                        $webConfig['social'] = $social;
+                    }
+                }
+            }
+        }
+
+        $json = fn($value) => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        foreach (['theme' => $theme, 'interaction' => $interaction, 'web_config' => $webConfig] as $name => $value) {
+            Db::name('config')->where('name', $name)->update(['value' => $json($value)]);
+        }
+
+        return $this->ok([
+            'groups' => $this->adminSettings([
+                'theme' => $theme,
+                'interaction' => $interaction,
+                'web_config' => $webConfig,
+            ]),
+            'webConfig' => $webConfig,
+        ]);
+    }
+
     /** 保存网站设置：标题 / 副标题 / SEO 描述 / 关键词 / ICP 备案号 */
     public function saveSite()
     {
