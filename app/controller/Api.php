@@ -363,6 +363,124 @@ class Api extends BaseController
     }
 
     /** 保存显示 / 互动 / 页脚三组配置，按组写回各自的配置项 */
+    /**
+     * AI 编写：服务端代理 OpenAI 兼容的 chat/completions，密钥只留在后端 .env
+     */
+    public function aiWrite()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $prompt = trim((string) ($payload['prompt'] ?? ''));
+        $mode = (string) ($payload['mode'] ?? 'article');
+        $title = trim((string) ($payload['title'] ?? ''));
+        $content = trim((string) ($payload['content'] ?? ''));
+        if ($prompt === '') {
+            return $this->fail('请输入写作要求');
+        }
+        if (mb_strlen($prompt) > 2000) {
+            return $this->fail('写作要求不能超过 2000 字');
+        }
+        if (!in_array($mode, ['outline', 'article', 'continue', 'polish'], true)) {
+            return $this->fail('不支持的写作模式');
+        }
+
+        $apiKey = trim((string) env('AI_API_KEY', ''));
+        if ($apiKey === '') {
+            return $this->fail('未配置 AI_API_KEY，请在后端 .env 中设置', 503);
+        }
+        $baseUrl = rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
+        $model = trim((string) env('AI_MODEL', 'deepseek-chat'));
+
+        $system = match ($mode) {
+            'outline' => '你是技术博客编辑。根据标题和写作要求输出 Markdown 格式的文章大纲，使用 ## / ### 标题和 - 列表，不要写完整段落，不要包裹代码块，不要解释。',
+            'continue' => '你是资深技术博客作者。根据已有正文和写作要求续写后续内容，保持文风与 Markdown 结构一致。只输出续写部分，不要重复已有内容，不要包裹代码块，不要解释。',
+            'polish' => '你是资深技术编辑。润色改写给定正文，修正语病、提升表达与结构，保留原有 Markdown 结构和代码块。只输出润色后的完整正文，不要包裹代码块，不要解释。',
+            default => '你是资深技术博客作者。根据标题和写作要求写一篇完整中文 Markdown 文章，包含引言、正文分节和总结。只输出 Markdown 正文，不要包裹代码块，不要解释。',
+        };
+        $userText = "文章标题：{$title}\n写作要求：{$prompt}";
+        if ($content !== '') {
+            $userText .= "\n现有正文：\n" . mb_substr($content, 0, 8000);
+        }
+
+        $body = json_encode([
+            'model' => $model,
+            'messages' => [
+                ['role' => 'system', 'content' => $system],
+                ['role' => 'user', 'content' => $userText],
+            ],
+            'temperature' => 0.7,
+            'stream' => false,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        [$raw, $error] = $this->httpPostJson($baseUrl . '/chat/completions', (string) $body, $apiKey);
+        if ($error !== '') {
+            return $this->fail('AI 服务请求失败：' . $error, 502);
+        }
+        $decoded = json_decode($raw, true);
+        $text = $decoded['choices'][0]['message']['content'] ?? '';
+        if (!is_string($text) || trim($text) === '') {
+            return $this->fail('AI 未返回内容', 502);
+        }
+
+        return $this->ok(['content' => $text]);
+    }
+
+    /** 发送 JSON POST：优先 cURL，缺失扩展时退回 stream */
+    private function httpPostJson(string $url, string $body, string $apiKey): array
+    {
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_HTTPHEADER => [
+                    'Content-Type: application/json',
+                    'Authorization: Bearer ' . $apiKey,
+                ],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_TIMEOUT => 90,
+            ]);
+            $raw = curl_exec($ch);
+            $error = curl_error($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($raw === false) {
+                return ['', $error !== '' ? $error : 'cURL 请求失败'];
+            }
+            if ($status >= 400) {
+                $decoded = json_decode((string) $raw, true);
+                $message = '';
+                if (is_array($decoded)) {
+                    $message = (string) ($decoded['error']['message'] ?? $decoded['message'] ?? '');
+                }
+                return ['', $message !== '' ? mb_substr($message, 0, 200) : 'HTTP ' . $status];
+            }
+            return [(string) $raw, ''];
+        }
+
+        $context = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/json\r\nAuthorization: Bearer {$apiKey}\r\n",
+                'content' => $body,
+                'timeout' => 90,
+                'ignore_errors' => true,
+            ],
+        ]);
+        $raw = @file_get_contents($url, false, $context);
+        if ($raw === false) {
+            return ['', '无法连接 AI 服务'];
+        }
+        return [(string) $raw, ''];
+    }
+
     public function saveSettings()
     {
         if ($error = $this->authError()) {

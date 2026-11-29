@@ -103,6 +103,7 @@ php think run
 | `PUT` | `/api/config/brand` | 保存品牌标识（需 JWT），字段白名单：`logo` / `logoDark` / `favicon` |
 | `PUT` | `/api/config/site` | 保存网站设置（需 JWT），字段白名单：`title` / `subtitle` / `siteUrl` / `seoDescription` / `keywords` / `siteStartDate` / `icp` / `police` / `copyright` / `github` / `powered`；站点字段写入 `web_config`（`siteUrl` 供友链页本站信息展示），`siteStartDate` 写入 `bs_config.site_start_date`（格式 `YYYY-MM-DDTHH:mm`，兼容纯日期并补 `T00:00`，前台运行时间读此项），`icp` / `police` 写入 `beian[0]` / `beian[1].label`，`copyright` 写 `footer`、`github` 写 `social[GitHub].url`、`powered` 写 `powered`；`social` 数组完整替换 `web_config.social`（name/url/icon；`type=image` 时额外存 `image` 图片地址，缺省 link 兼容旧配置），`technologyList` 数组（name/icon）写入 `about_section.technology`；返回保存后的字段、完整 `webConfig` 与 `technologyList` |
 | `PUT` | `/api/config/settings` | 保存显示 / 互动两组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`；页脚信息已合并到 `/api/config/site`；返回保存后的 groups 与 webConfig |
+| `POST` | `/api/ai/write` | AI 编写（需 JWT），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social`（社交图标），表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/<type>/<uuid>.<ext>" }` |
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |
@@ -150,6 +151,16 @@ php think run
 资源接口白名单：`admin_user`、`article`、`cate`、`tag`、`comment`、`wall`、`echo`、`record`、`record_comment`、`album`、`photo`、`link`、`sponsor_tier`、`sponsor_record`、`brand_partner`、`footprint`、`milestone`、`equipment`、`rss`、`config`、`about_section`、`resume`。
 
 全局已启用 CORS，允许跨域访问。使用 `php think route:list` 可查看已注册路由。
+
+文章编辑器工具栏的「AI 编写」需要 `.env` 配置，密钥只留在服务端、不下发前端：
+
+```ini
+AI_API_KEY = your-api-key
+AI_BASE_URL = https://api.deepseek.com/v1
+AI_MODEL = deepseek-chat
+```
+
+任意 OpenAI 兼容服务均可：`AI_BASE_URL` 填到 `/v1` 为止（例如 DeepSeek、通义、Kimi、OpenAI），`AI_MODEL` 填对应模型名。未配置 `AI_API_KEY` 时接口返回明确错误，编辑器不会发出无效请求。
 
 ## 数据库
 
