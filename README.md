@@ -23,7 +23,7 @@ app/
   middleware/Cors.php    跨域中间件
 config/                  应用、数据库、缓存等配置
 database/
-  schema.sql             24 张表结构
+  schema.sql             26 张表结构
   seed.sql               种子数据（INSERT IGNORE，可重复导入）
 route/app.php            API 路由注册
 public/                  Web 入口
@@ -109,13 +109,16 @@ php think run
 
 ## 数据库
 
-共 24 张表，按业务分组：
+共 26 张表，按业务分组：
 
 - 权限：管理员
 - 内容：文章、分类、标签及关联表、评论
 - 互动：留言、回声、闪念及评论
 - 展示：相册、照片、友链、赞助档位、赞助记录、品牌、足迹、里程碑、装备、RSS
 - 配置：站点配置、关于我分段、简历分段
+- 统计：后台动态日志、月度访问统计
+
+控制台的流量趋势直接读取 `bs_traffic_stat`，最近动态直接读取 `bs_admin_log`；指标卡仍由业务表实时聚合，不使用前端虚拟数据。
 
 UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数字ID}")`，保证相同源数据可稳定重建关联关系。
 

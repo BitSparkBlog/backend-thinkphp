@@ -395,4 +395,38 @@ CREATE TABLE `bs_resume` (
   UNIQUE KEY `uk_section` (`section`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='简历分段内容';
 
+
+-- ------------------------------------------------------------
+-- 25. 后台动态日志
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `bs_admin_log`;
+CREATE TABLE `bs_admin_log` (
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
+  `user_id`     CHAR(36)      DEFAULT NULL COMMENT '操作人 UUID',
+  `type`        VARCHAR(32)  NOT NULL COMMENT 'article/comment/message/link/system',
+  `action`      VARCHAR(64)  NOT NULL COMMENT '动作描述',
+  `target`      VARCHAR(255) NOT NULL DEFAULT '' COMMENT '目标对象',
+  `ip`          VARCHAR(64)  NOT NULL DEFAULT '',
+  `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `delete_time` DATETIME     DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_create_time` (`create_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='后台操作动态日志';
+
+-- ------------------------------------------------------------
+-- 26. 月度访问统计
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `bs_traffic_stat`;
+CREATE TABLE `bs_traffic_stat` (
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
+  `stat_month`  CHAR(7)       NOT NULL COMMENT '统计月份 YYYY-MM',
+  `views`       INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '浏览量',
+  `visits`      INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '访客数',
+  `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `delete_time` DATETIME     DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_stat_month` (`stat_month`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='站点月度访问统计';
+
 SET FOREIGN_KEY_CHECKS = 1;

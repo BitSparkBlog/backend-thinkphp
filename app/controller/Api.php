@@ -13,7 +13,7 @@ class Api extends BaseController
         'admin_user', 'article', 'cate', 'tag', 'comment', 'wall', 'echo', 'record',
         'record_comment', 'album', 'photo', 'link', 'sponsor_tier', 'sponsor_record',
         'brand_partner', 'footprint', 'milestone', 'equipment', 'rss', 'config',
-        'about_section', 'resume',
+        'about_section', 'resume', 'admin_log', 'traffic_stat',
     ];
 
     private const JSON_FIELDS = [
@@ -438,23 +438,13 @@ class Api extends BaseController
             ['key' => 'messages', 'label' => '留言总数', 'value' => count($this->rows('wall')), 'delta' => '', 'unit' => '条', 'icon' => 'ri-message-3-line'],
         ];
 
-        $monthly = [];
-        foreach ($articles as $article) {
-            $month = substr($article['createTime'], 0, 7);
-            if (!isset($monthly[$month])) {
-                $monthly[$month] = ['views' => 0, 'visits' => 0];
-            }
-            $monthly[$month]['views'] += (int) ($article['readCount'] ?? 0);
-        }
-        $trend = [];
-        for ($i = 11; $i >= 0; $i--) {
-            $month = date('Y-m', strtotime("-$i month"));
-            $trend[] = [
-                'month' => substr($month, 5),
-                'views' => $monthly[$month]['views'] ?? 0,
-                'visits' => $monthly[$month]['visits'] ?? 0,
+        $trend = array_map(function ($row) {
+            return [
+                'month' => substr($row['stat_month'], 5),
+                'views' => (int) $row['views'],
+                'visits' => (int) $row['visits'],
             ];
-        }
+        }, $this->rows('traffic_stat', 'stat_month asc'));
 
         $articleTitles = array_column($articles, 'title', 'id');
         $adminArticles = array_map(function ($article) {
@@ -530,16 +520,15 @@ class Api extends BaseController
             'date' => substr($link['createTime'], 0, 10),
         ], $this->simple('link'));
 
-        $activities = [];
-        foreach (array_slice($articles, 0, 3) as $article) {
-            $activities[] = ['id' => $article['id'], 'type' => 'article', 'action' => '发布文章', 'target' => $article['title'], 'time' => $article['createTime']];
-        }
-        foreach (array_slice($adminComments, 0, 3) as $comment) {
-            $activities[] = ['id' => $comment['id'], 'type' => 'comment', 'action' => '新评论', 'target' => $comment['author'] . ' · ' . $comment['article'], 'time' => $comment['date']];
-        }
-        foreach (array_slice($adminMessages, 0, 2) as $message) {
-            $activities[] = ['id' => $message['id'], 'type' => 'message', 'action' => '新留言', 'target' => $message['name'] . ' · ' . $message['content'], 'time' => $message['date']];
-        }
+        $activities = array_map(function ($row) {
+            return [
+                'id' => $row['id'],
+                'type' => $row['type'],
+                'action' => $row['action'],
+                'target' => $row['target'],
+                'time' => $row['create_time'],
+            ];
+        }, array_slice($this->rows('admin_log', 'create_time desc'), 0, 8));
 
         $webConfig = $configs['web_config'] ?? [];
         $theme = $configs['theme'] ?? [];
