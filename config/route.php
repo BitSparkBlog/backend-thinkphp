@@ -20,8 +20,8 @@ return [
     'route_complete_match'  => false,
     // 去除斜杠
     'remove_slash'          => false,
-    // 默认的路由变量规则
-    'default_route_pattern' => '[\w\.]+',
+    // 默认的路由变量规则：允许连字符，否则 UUID（含 -）会被截断到第一个连字符
+    'default_route_pattern' => '[\w\-\.]+',
     // URL伪静态后缀
     'url_html_suffix'       => 'html',
     // 访问控制器层名称

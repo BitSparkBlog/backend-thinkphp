@@ -185,7 +185,8 @@ class Api extends BaseController
             return $error;
         }
         if ($this->findAccountRow($id) === []) {
-            return $this->fail('账号不存在', 404);
+            // 用 400 而非 404：nginx 的 error_page 404 会返回前端入口，前端拿不到 JSON 错误
+            return $this->fail('账号不存在');
         }
         $payload = $this->accountPayload(false);
         if ($payload === null) {
@@ -228,7 +229,8 @@ class Api extends BaseController
             return $this->fail('不能删除当前登录账号');
         }
         if ($this->findAccountRow($id) === []) {
-            return $this->fail('账号不存在', 404);
+            // 用 400 而非 404：nginx 的 error_page 404 会返回前端入口，前端拿不到 JSON 错误
+            return $this->fail('账号不存在');
         }
 
         Db::name('admin_user')->where('id', $id)->update(['delete_time' => date('Y-m-d H:i:s')]);
@@ -1438,7 +1440,7 @@ class Api extends BaseController
     private function findAccountRow(string $id): array
     {
         $row = Db::name('admin_user')->where('id', $id)->whereNull('delete_time')->find();
-        return $row ? $row->toArray() : [];
+        return $row ? (is_array($row) ? $row : $row->toArray()) : [];
     }
 
     private function accountByUsername(string $username): ?array
@@ -1447,7 +1449,7 @@ class Api extends BaseController
             ->where('username', $username)
             ->whereNull('delete_time')
             ->find();
-        return $row ? $row->toArray() : null;
+        return $row ? (is_array($row) ? $row : $row->toArray()) : null;
     }
 
     /** 账号写接口入参：password 留空表示不修改（仅编辑时允许） */
