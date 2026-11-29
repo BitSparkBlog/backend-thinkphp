@@ -37,7 +37,7 @@ class Api extends BaseController
 
     private const PROFILE_KEYS = [
         'name', 'avatar', 'age', 'title', 'role', 'location', 'email', 'github',
-        'phone', 'signature', 'bio', 'tags', 'mbtiType', 'mbtiTitle',
+        'phone', 'signature', 'bio', 'tags',
         'homeLongitude', 'homeLatitude',
     ];
 
@@ -2847,13 +2847,6 @@ class Api extends BaseController
         }
         if (empty($about['infoOne']['social']) && !empty($webConfig['social']) && is_array($webConfig['social'])) {
             $about['infoOne']['social'] = $webConfig['social'];
-        }
-        if (!isset($about['mbti']) || !is_array($about['mbti'])) {
-            $about['mbti'] = [];
-        }
-        if (isset($profile['mbtiType'])) {
-            $about['mbti']['type'] = $profile['mbtiType'];
-            $about['mbti']['title'] = $profile['mbtiTitle'] ?? ($about['mbti']['title'] ?? '');
         }
         if (isset($profile['title']) && isset($resumeData['personalInfo'])) {
             $resumeData['personalInfo']['title'] = $profile['title'];
