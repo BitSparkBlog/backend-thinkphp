@@ -229,7 +229,7 @@ pnpm build
 - **原图私有**：上传接口把原图写入 `storage/uploads/<类型>/<UUID>.<扩展名>`，该目录在 Web 根目录之外，无法直接下载。
 - **链接加水印**：接口返回 `/image/<类型>/<文件名>`，访问时由 `GET /image/:path` 动态叠加水印；历史 `/uploads/:path` 链接在物理文件不存在时也会回落到该入口。
 - **缓存**：结果缓存在 `runtime/watermark/`，文件名包含配置指纹与原图修改时间；改配置或换图会自动失效。该目录需可写。
-- **跳过目录**：默认 `favicon,logo,logo-dark,avatar`，避免站点标识与头像被加水印；文章、轮播、相册等目录默认会加。
+- **跳过目录**：默认 `favicon,logo,logo-dark,avatar`，避免站点标识与头像被加水印；文章、轮播、相册等目录默认会加。`home-bg`（首页背景图）始终跳过水印，不受该项配置影响。
 - **动图**：GIF 只处理首帧，输出为静态图。
 
 中文字体按以下顺序查找，命中第一个即使用：
@@ -266,7 +266,7 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `PUT` | `/api/config/settings` | 保存显示 / 互动 / 图片水印三组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`，watermark 写 `bs_config.watermark`；页脚信息已合并到 `/api/config/site`；返回保存后的 groups 与 webConfig |
 | `POST` | `/api/ai/write` | AI 编写（需 JWT），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
-| `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
+| `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `home-bg` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
 | `GET` | `/image/:path` | 公开访问图片，按水印配置实时叠加并返回；`path` 为 `<type>/<uuid>.<ext>` |
 | `GET` | `/uploads/:path` | 兼容历史图片链接，行为同上 |
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |

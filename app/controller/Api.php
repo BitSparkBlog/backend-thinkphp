@@ -20,6 +20,7 @@ class Api extends BaseController
         'favicon' => 'favicon',
         'slide' => 'slide',
         'social' => 'social',
+        'home-bg' => 'home-bg',
         'article' => 'article',
         'album' => 'album',
         'photo' => 'photo',
@@ -1078,7 +1079,7 @@ class Api extends BaseController
         }
         $result['siteStartDate'] = (string) ($configs['site_start_date'] ?? '');
 
-        foreach (['title', 'subtitle', 'siteUrl', 'seoDescription', 'keywords'] as $key) {
+        foreach (['title', 'subtitle', 'siteUrl', 'seoDescription', 'keywords', 'homeBgLight', 'homeBgDark'] as $key) {
             if (array_key_exists($key, $payload)) {
                 $current[$key] = trim((string) $payload[$key]);
             }
@@ -1388,7 +1389,8 @@ class Api extends BaseController
         }
 
         $config = $this->watermarkConfig();
-        $needWatermark = $config['enabled'] && !in_array($dir, $config['excludeDirs'], true);
+        // 首页背景图是整屏铺底，强制不加水印，避免受后台「跳过目录」配置影响
+        $needWatermark = $config['enabled'] && $dir !== 'home-bg' && !in_array($dir, $config['excludeDirs'], true);
 
         if (!$needWatermark) {
             return $this->imageResponse($original, $ext, '', false);
