@@ -21,6 +21,7 @@ class Api extends BaseController
         'slide' => 'slide',
         'social' => 'social',
         'home-bg' => 'home-bg',
+        'cate-bg' => 'cate-bg',
         'watermark' => 'watermark',
         'article' => 'article',
         'album' => 'album',
@@ -1691,6 +1692,8 @@ class Api extends BaseController
             'url' => $payload['slug'],
             'icon' => $payload['icon'],
             'description' => $payload['desc'],
+            'bg_light' => $payload['bgLight'],
+            'bg_dark' => $payload['bgDark'],
             'parent_id' => null,
             'sort' => (int) Db::name('cate')->whereNull('delete_time')->max('sort') + 1,
             'article_count' => 0,
@@ -1726,6 +1729,8 @@ class Api extends BaseController
             'url' => $payload['slug'],
             'icon' => $payload['icon'],
             'description' => $payload['desc'],
+            'bg_light' => $payload['bgLight'],
+            'bg_dark' => $payload['bgDark'],
             'status' => $payload['status'],
             'update_time' => date('Y-m-d H:i:s'),
         ]);
@@ -2054,8 +2059,18 @@ class Api extends BaseController
             'slug' => $slug !== '' ? $slug : $name,
             'desc' => trim((string) ($payload['desc'] ?? '')),
             'icon' => mb_strlen($icon) <= 64 ? $icon : '',
+            'bgLight' => $this->normalizeCateBg((string) ($payload['bgLight'] ?? '')),
+            'bgDark' => $this->normalizeCateBg((string) ($payload['bgDark'] ?? '')),
             'status' => ($payload['status'] ?? 'active') === 'hidden' ? 0 : 1,
         ];
+    }
+
+    /** 分类背景图只接受本站 /image/ 上传路径，防止任意 URL 注入 */
+    private function normalizeCateBg(string $value): string
+    {
+        $value = trim($value);
+        return preg_match('#^/image/[a-z0-9-]+/[a-f0-9-]{36}\.(jpg|jpeg|png|webp|gif)$#i', $value)
+            ? $value : '';
     }
 
     private function cateNameTaken(string $name, string $exceptId = ''): bool
@@ -2081,6 +2096,8 @@ class Api extends BaseController
             'slug' => (string) ($row['url'] ?? ''),
             'icon' => (string) ($row['icon'] ?? ''),
             'desc' => (string) ($row['description'] ?? ''),
+            'bgLight' => (string) ($row['bg_light'] ?? ''),
+            'bgDark' => (string) ($row['bg_dark'] ?? ''),
             'count' => (int) ($row['article_count'] ?? 0),
             'status' => (int) ($row['status'] ?? 1) === 1 ? 'active' : 'hidden',
         ];
@@ -2273,6 +2290,8 @@ class Api extends BaseController
             'url' => $row['url'],
             'icon' => $row['icon'],
             'description' => $row['description'],
+            'bgLight' => (string) ($row['bg_light'] ?? ''),
+            'bgDark' => (string) ($row['bg_dark'] ?? ''),
             'articleCount' => (int) $row['article_count'],
             'order' => (int) $row['sort'],
         ];
