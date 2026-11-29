@@ -1,1 +1,0 @@
-import{i as t,aV as r,v as p}from"./index-CvU-oTNW.js";function m(u,n=null){const o=e=>n?e.map(n):[...e],a=t(o(r(u)));return p(()=>r(u),e=>{e!=null&&e.length&&a.value.length===0&&a.value.splice(0,0,...o(e))},{deep:!0,immediate:!0}),a}export{m as u};
