@@ -327,6 +327,13 @@ class Api extends BaseController
 
     private function simple(string $table): array
     {
+        if ($table === 'sponsor_tier') {
+            return array_map(function ($row) {
+                $item = $this->camel($row);
+                $item['hot'] = !empty($item['isHot']);
+                return $item;
+            }, $this->rows($table));
+        }
         return array_map(fn($row) => $this->camel($row), $this->rows($table));
     }
 
