@@ -1011,15 +1011,6 @@ class Api extends BaseController
                         case 'imageWidth':
                             $watermark['imageWidth'] = max(16, min(600, (int) $value));
                             break;
-                        case 'excludeDirs':
-                            $dirs = preg_split('/[,，\s]+/', (string) $value, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-                            $watermark['excludeDirs'] = array_values(array_filter(
-                                array_unique(array_map(
-                                    fn($dir) => preg_match('/^[a-z0-9-]+$/i', $dir) ? strtolower($dir) : '',
-                                    $dirs
-                                ))
-                            ));
-                            break;
                     }
                 }
             }
@@ -1399,11 +1390,8 @@ class Api extends BaseController
         }
 
         $config = $this->watermarkConfig();
-        // 首页 Hero 背景图（slide__bg）与水印源图始终跳过水印
-        $needWatermark = $config['enabled']
-            && $dir !== 'home-bg'
-            && $dir !== 'watermark'
-            && !in_array($dir, $config['excludeDirs'], true);
+        // 本站上传的图片不再按目录区分：页面内嵌直出原图，单独打开链接一律叠水印
+        $needWatermark = $config['enabled'];
 
         // 文章/页面中以 <img> 或 CSS 背景加载时直出原图；只有地址栏直接打开图片链接时才叠加水印。
         // Sec-Fetch-Dest=image 是浏览器资源子请求的标准标识；无该头时按 Accept 是否含 text/html 回退判断。
@@ -1456,15 +1444,6 @@ class Api extends BaseController
         if (!is_array($raw)) {
             $raw = [];
         }
-        $dirs = $raw['excludeDirs'] ?? [];
-        if (is_string($dirs)) {
-            $dirs = preg_split('/[,，\s]+/', $dirs, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        }
-        $dirs = is_array($dirs) ? array_values(array_filter(array_map(
-            fn($dir) => preg_match('/^[a-z0-9-]+$/i', (string) $dir) ? strtolower((string) $dir) : '',
-            $dirs
-        ))) : [];
-
         return [
             'enabled' => (bool) ($raw['enabled'] ?? false),
             'type' => in_array($raw['type'] ?? '', ['text', 'image'], true) ? $raw['type'] : 'text',
@@ -1481,7 +1460,6 @@ class Api extends BaseController
             'opacity' => max(5, min(80, (int) ($raw['opacity'] ?? 18))),
             'color' => preg_match('/^#[0-9a-f]{6}$/i', (string) ($raw['color'] ?? ''))
                 ? strtolower((string) $raw['color']) : '#ffffff',
-            'excludeDirs' => $dirs,
         ];
     }
 
@@ -2620,11 +2598,6 @@ class Api extends BaseController
                         [
                             'key' => 'color', 'label' => '颜色', 'type' => 'color',
                             'value' => $wm['color'], 'visibleWhen' => $textOnly,
-                        ],
-                        [
-                            'key' => 'excludeDirs', 'label' => '跳过目录', 'type' => 'text',
-                            'value' => implode(',', $wm['excludeDirs']),
-                            'hint' => '逗号分隔，如 favicon,logo,logo-dark,avatar；这些目录的图片不加水印',
                         ],
                     ];
                 })(),

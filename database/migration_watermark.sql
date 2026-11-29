@@ -5,6 +5,6 @@ INSERT INTO `bs_config` (`id`, `name`, `value`)
 VALUES (
   '11111111-1111-4111-8111-111111111111',
   'watermark',
-  '{"enabled": false, "type": "text", "text": "BITSPARK · 禁止转载", "image": "", "imageWidth": 160, "mode": "tile", "position": "bottom-right", "fontSize": 20, "opacity": 18, "color": "#ffffff", "excludeDirs": ["favicon", "logo", "logo-dark", "avatar"]}'
+  '{"enabled": false, "type": "text", "text": "BITSPARK · 禁止转载", "image": "", "imageWidth": 160, "mode": "tile", "position": "bottom-right", "fontSize": 20, "opacity": 18, "color": "#ffffff"}'
 )
 ON DUPLICATE KEY UPDATE `id` = `id`;
