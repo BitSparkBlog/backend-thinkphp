@@ -29,10 +29,11 @@ app/
   middleware/Cors.php    跨域中间件
 config/                  应用、数据库、缓存等配置
 database/
-  schema.sql             26 张表结构
-  seed.sql               种子数据（INSERT IGNORE，可重复导入）
+  bitspark.sql           26 张表结构 + 管理员与配置种子数据
 route/app.php            API 路由注册
-public/                  Web 入口
+public/                  Web 入口（站点运行目录）
+  dist/                  前端构建产物，Index 控制器直接输出
+  uploads/               上传图片目录
 ```
 
 ## 快速开始
@@ -67,11 +68,10 @@ JWT_SECRET = replace_with_a_random_string
 
 ```bash
 mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS bitspark DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-mysql -u root -p bitspark < database/schema.sql
-mysql -u root -p bitspark < database/seed.sql
+mysql -u root -p bitspark < database/bitspark.sql
 ```
 
-已按旧版结构建库的项目，执行 `database/migration_cate_status.sql` 补上分类显示状态字段即可。
+`bitspark.sql` 包含 26 张表结构与管理员、配置种子数据，文件内自带 `DROP TABLE`，**重复导入会覆盖同名表，已有业务数据不要重复导**。
 
 ### 4. 启动服务
 
@@ -80,6 +80,140 @@ php think run
 ```
 
 服务默认监听 `http://127.0.0.1:8000`。前端 Vite 已将 `/api` 代理到该地址。
+
+## 宝塔面板部署
+
+以下以 Linux 宝塔面板 + Nginx + MySQL 为例，站点根目录按 `/www/wwwroot/bitspark` 说明。
+
+### 1. 安装环境
+
+在宝塔「软件商店」安装：
+
+- **Nginx**（或 Apache，二选一）
+- **PHP 8.0+**（推荐 8.1 / 8.2），在 PHP 设置 → 安装扩展中启用 `pdo_mysql`、`mbstring`、`curl`、`openssl`、`fileinfo`
+- **MySQL 5.7+**（或 MariaDB 10.5+），字符集统一 `utf8mb4`
+- **Composer**（用于安装后端依赖；若已本地安装好 `vendor` 并一并上传，可跳过）
+
+前端源码改动后重新构建需要 Node.js 18+ 与 pnpm；仅部署现有仓库可跳过，后端仓库 `public/dist` 已附带构建产物。
+
+### 2. 上传代码与安装依赖
+
+把 `backend-thinkphp` 整个目录内容上传到 `/www/wwwroot/bitspark`，确认以下文件存在：
+
+```text
+/www/wwwroot/bitspark/
+├── .env                 ← 下一步创建
+├── app/  config/  route/  database/  vendor/
+└── public/
+    ├── index.php        ← Web 入口
+    ├── dist/index.html  ← 前端首页产物
+    └── uploads/         ← 上传目录
+```
+
+`vendor/` 未提交到 Git，需在宝塔终端执行（PHP CLI 版本需与站点一致）：
+
+```bash
+cd /www/wwwroot/bitspark
+composer install --no-dev --optimize-autoloader
+```
+
+### 3. 创建数据库并导入
+
+宝塔 →「数据库」→「添加数据库」：数据库名 `bitspark`，用户名/密码自定义，字符集选 `utf8mb4` / `utf8mb4_unicode_ci`。
+
+点该数据库的「导入」，上传 `database/bitspark.sql`。导入后 `bs_admin_user` 会有 `admin`、`editor` 两个账号，初始口令均为 `admin123`，**登录后立即修改**。
+
+### 4. 配置 .env
+
+在项目根目录 `/www/wwwroot/bitspark/.env` 创建配置（宝塔文件管理器新建，或终端 `nano .env`）：
+
+```ini
+APP_DEBUG = false
+
+DB_TYPE = mysql
+DB_HOST = 127.0.0.1
+DB_NAME = bitspark
+DB_USER = bitspark
+DB_PASS = 换成数据库密码
+DB_PORT = 3306
+DB_CHARSET = utf8mb4
+DB_PREFIX = bs_
+JWT_SECRET = 用 openssl rand -hex 32 生成的随机字符串
+
+DEFAULT_LANG = zh-cn
+```
+
+- 生成随机密钥：`openssl rand -hex 32`；生产环境 `APP_DEBUG` 必须为 `false`。
+- `.env` 已加入 `.gitignore`，不要提交；文件权限建议 `600`，仅运行用户可读。
+- AI 编写密钥不在 `.env` 配置，部署后在后台「系统设置 → AI 编写」填写，服务端 AES-256-GCM 加密入库。
+- 更换 `JWT_SECRET` 会使所有令牌失效（需重新登录），也会让已加密的 AI 密钥无法解密（需重新填写）。
+
+### 5. 添加站点与运行目录
+
+宝塔 →「网站」→「添加站点」：填域名，根目录选 `/www/wwwroot/bitspark`（不是 `public`）。
+
+建好后进入站点「设置」→「基本配置」→ **运行目录** 改为 `/public` 并保存。这样公网只能访问 `public/` 下的文件，`.env`、`database/`、`composer.json` 等不会暴露。
+
+建议同时关闭「目录浏览」，开启「防跨站攻击」；有域名时申请 Let's Encrypt 证书开启 HTTPS。
+
+### 6. 配置伪静态
+
+在站点「设置」→「伪静态」填入 Nginx 规则：
+
+```nginx
+location / {
+    try_files $uri $uri/ /index.php?s=$uri&$args;
+}
+```
+
+要点：
+
+- `$uri` 指向真实文件时（如 `/dist/assets/xxx.js`、`/uploads/avatar/xxx.jpg`），Nginx 直接返回，不进入 PHP；其余请求交给 ThinkPHP 路由。
+- 本项目用 `Route::miss('index/index')` 把未匹配的 GET 请求回退到前端入口，保证 `/article/<uuid>` 等 SPA 内页直接刷新可用。
+- **务必删除站点「配置文件」里自带的 `error_page 404 /404.html;` 一行**：接口返回的 JSON 404 会被它重写成前端 HTML，前端拿不到错误说明。删后重载 Nginx。
+
+Apache 站点无需填写伪静态：`public/.htaccess` 已内置重写规则，但要确保 `mod_rewrite` 已启用且允许 `.htaccess` 覆盖。
+
+### 7. 设置目录权限
+
+宝塔 →「文件」，对以下目录递归授权 `www` 用户可读写（通常 `www:www`，权限 755 / 777 视面板环境而定）：
+
+- `runtime/`：验证码、缓存写入失败会导致验证码不显示或登录异常
+- `public/uploads/`：头像、Logo、社交图标等上传失败通常是此目录不可写
+
+### 8. 部署前端产物并验证
+
+后端首页控制器直接读取 `public/dist/index.html`，文件缺失时返回 503。仓库已附带产物，首次部署可直接使用；前端源码改动后需重新构建覆盖：
+
+```bash
+cd /path/to/frontend-vue
+pnpm install
+pnpm build
+# 将新生成的 dist 整体覆盖到 /www/wwwroot/bitspark/public/dist
+```
+
+构建时 `base` 固定为 `/dist/`，产物中的 `assets/`、`images/`、`favicon.ico`、`index.html` 必须完整。
+
+部署完成后逐项验证：
+
+1. `https://域名/` 显示前端首页（HUD 风格），不是 ThinkPHP 欢迎页，也不是 503 提示。
+2. `https://域名/api/site/base` 返回 `{"code":0,"message":"ok",...}` JSON，不是 HTML。
+3. `https://域名/article/<任意UUID>` 直接刷新仍返回前端页面。
+4. 访问后台 `/superadmin`，用 `admin / admin123` 登录后立即修改口令；再到「系统设置 → AI 编写」填写密钥。
+5. 上传一张头像，确认 `public/uploads/avatar/` 下生成文件。
+
+### 9. 常见故障
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 首页 503「前端构建产物不存在」 | `public/dist/index.html` 缺失 | 上传构建产物到 `public/dist` |
+| 首页显示 ThinkPHP 欢迎页 | 运行目录未设为 `/public`，或伪静态未生效 | 检查站点运行目录与伪静态，重载 Nginx |
+| `/api/*` 返回 404 HTML 而非 JSON | 伪静态未命中，或被 `error_page 404` 拦截 | 检查 `try_files`，删除配置中的 `error_page 404` 行 |
+| 接口 500 / SQL 报错 | `.env` 数据库配置错误 | 核对 `DB_*`，生产环境 `APP_DEBUG=false` |
+| 验证码不显示、登录失败 | `runtime/` 不可写 | 递归授权 `www` 用户 |
+| 图片上传失败 | `public/uploads/` 不可写或 PHP 未装 `fileinfo` | 授权目录，安装扩展 |
+| 改了代码仍是旧页面 | `dist` 未更新或浏览器缓存 | 覆盖 `public/dist`，强刷浏览器 |
+| 后台接口 401 | 令牌过期，或 `JWT_SECRET` 被改动 | 重新登录；若改过密钥，AI 密钥也需重填 |
 
 ## API 接口
 
@@ -109,6 +243,10 @@ php think run
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |
 | `PUT` | `/api/cate/:id` | 更新分类（需 JWT），字段同上 |
 | `DELETE` | `/api/cate/:id` | 删除分类（需 JWT，软删除） |
+| `GET` | `/api/admin/accounts` | 账号列表（需 superadmin JWT），已脱敏，不返回口令哈希 |
+| `POST` | `/api/admin/account` | 新建账号（需 superadmin JWT），字段 `username / nickname / role / status / password` |
+| `PUT` | `/api/admin/account/:id` | 更新账号（需 superadmin JWT），`password` 留空表示不修改 |
+| `DELETE` | `/api/admin/account/:id` | 删除账号（需 superadmin JWT，软删除；禁止删除当前登录账号） |
 | `GET` | `/api/:resource` | 读取单张业务表 |
 | `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
 
@@ -157,7 +295,7 @@ php think run
 - API Key 使用 AES-256-GCM 加密存储，加密密钥由 `.env` 的 `JWT_SECRET` 派生，不下发前端；接口只返回「是否已配置」，不返回明文。
 - 接口地址填到 `/v1` 为止（例如 DeepSeek、通义、Kimi、OpenAI），模型填对应模型名；任意 OpenAI 兼容服务均可。
 - 未填写密钥时编辑器会收到明确错误提示，不会发出无效请求。API Key 留空表示保持原值，勾选「清除密钥」才会删除。
-- 旧库执行 `database/migration_ai_settings.sql` 补齐配置行；历史 `.env` 中的 `AI_API_KEY / AI_BASE_URL / AI_MODEL` 仅作迁移兜底（占位符 `your-api-key` 无效），建议迁移后删除。
+- `database/bitspark.sql` 已包含所需配置；旧库首次在后台「系统设置 → AI 编写」保存时会自动写入 `bs_config.ai`，无需手动执行迁移脚本。历史 `.env` 中的 `AI_API_KEY / AI_BASE_URL / AI_MODEL` 仅作迁移兜底（占位符 `your-api-key` 无效），建议迁移后删除。
 - 更换 `JWT_SECRET` 会导致已存密文无法解密，需要重新填写一次 API Key。
 
 ## 数据库
@@ -179,7 +317,7 @@ UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数�
 
 ## 当前限制
 
-- 分类管理、个人资料与头像上传已提供写接口；文章、标签、相册、友链等后台模块的增删改仍在前端本地进行。
+- 分类、文章（含 SEO / 置顶）、账号、个人资料与头像上传已提供真实写接口；标签、相册、友链等后台模块的增删改仍在前端本地进行。
 - 写接口在控制器内校验 JWT，未使用全局鉴权中间件。
 
 ## 许可
