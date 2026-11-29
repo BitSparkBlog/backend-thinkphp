@@ -1,1 +1,0 @@
-import{o as i,aV as c,aU as t,aC as l}from"./index-CUx9Lk-k.js";function f(s){const[n,o]=s.split("/"),a=l({loading:!1,error:""}),e=async()=>{a.loading=!0,a.error="";try{n==="site"?await t("site",o):await t("admin",o)}catch(r){a.error=r instanceof Error?r.message:"数据加载失败"}finally{a.loading=!1}};return i(e),{...c(a),reload:e}}export{f as u};
