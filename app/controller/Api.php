@@ -7,6 +7,7 @@ use app\BaseController;
 use app\common\WatermarkRenderer;
 use think\facade\Cache;
 use think\facade\Db;
+use think\facade\Log;
 
 class Api extends BaseController
 {
@@ -1660,8 +1661,15 @@ class Api extends BaseController
 
         // 图片存到 Web 根目录之外，只能经 /image/:path 访问并由服务端加水印
         $dir = $this->originalImageDir() . DIRECTORY_SEPARATOR . $dirName;
-        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
-            return $this->fail('上传目录创建失败');
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            $error = error_get_last();
+            Log::error('上传目录创建失败: ' . $dir . ' | ' . ($error['message'] ?? 'unknown'));
+            return $this->fail('上传目录创建失败，请检查 storage 目录权限');
+        }
+        // 目录已存在但不可写时提前拦截，避免写入阶段抛出笼统的「图片保存失败」
+        if (!is_writable($dir)) {
+            Log::error('上传目录不可写: ' . $dir . ' | uid=' . (function_exists('posix_geteuid') ? posix_geteuid() : '?'));
+            return $this->fail('图片保存失败：上传目录不可写，请授权 PHP 运行用户可写 storage 目录');
         }
 
         // JPG / PNG 上传时重编码为 WebP 压缩存储；GIF（保动画）与已是 WebP 的原样保存。
@@ -1670,17 +1678,21 @@ class Api extends BaseController
         $stored = false;
         $webp = $this->encodeToWebP($file->getPathname(), $ext);
         if ($webp !== null) {
-            $finalExt = 'webp';
             $stored = @file_put_contents($dir . DIRECTORY_SEPARATOR . $uuid . '.webp', $webp) !== false;
-            if (!$stored) {
-                return $this->fail('图片保存失败');
+            if ($stored) {
+                $finalExt = 'webp';
+            } else {
+                $error = error_get_last();
+                Log::error('WebP 写入失败: ' . $dir . ' | ' . ($error['message'] ?? 'unknown'));
+                // 回退到原格式保存，避免 WebP 写入异常导致整个上传失败
             }
         }
         if (!$stored) {
             try {
                 $file->move($dir, $uuid . '.' . $finalExt);
             } catch (\Throwable $e) {
-                return $this->fail('图片保存失败');
+                Log::error('上传文件保存失败: ' . $e->getMessage() . ' | dir=' . $dir);
+                return $this->fail('图片保存失败，请检查目录权限或磁盘空间');
             }
         }
 

@@ -191,10 +191,20 @@ Apache 站点无需填写伪静态：`public/.htaccess` 已内置重写规则，
 
 ### 7. 设置目录权限
 
-宝塔 →「文件」，对以下目录递归授权 `www` 用户可读写（通常 `www:www`，权限 755 / 777 视面板环境而定）：
+宝塔 →「文件」，对以下目录递归授权 PHP-FPM 运行用户（宝塔通常是 `www`）可读写：
 
 - `runtime/`：验证码、缓存写入失败会导致验证码不显示或登录异常
-- `public/uploads/`：头像、Logo、社交图标等上传失败通常是此目录不可写
+- `storage/`：所有图片的私有原图目录（`storage/uploads/<类型>/`），不可写时上传会报「图片保存失败」
+
+命令行等价操作（把路径替换为实际部署目录）：
+
+```bash
+chown -R www:www /path/to/backend-thinkphp/runtime /path/to/backend-thinkphp/storage
+chmod -R 775 /path/to/backend-thinkphp/runtime /path/to/backend-thinkphp/storage
+```
+
+> `storage/` 已被 `.gitignore` 忽略，部署包通常不含该目录，由首次上传时自动创建；若用 root 用户解压过旧目录，需重新授权运行用户可写。
+> 如果授权后仍失败，依次检查：磁盘是否已满（`df -h`）、PHP `open_basedir` 是否限制访问 `storage/`、SELinux 是否拦截（`getenforce`）。日志见 `runtime/log/` 下当日文件。
 
 ### 8. 部署前端产物并验证
 
