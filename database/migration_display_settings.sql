@@ -9,3 +9,8 @@ SET `value` = JSON_SET(
   '$.pageSize', COALESCE(JSON_EXTRACT(`value`, '$.pageSize'), 5)
 )
 WHERE `name` = 'theme';
+
+-- 补齐「网站设置」的站点地址（友链页本站信息使用），不覆盖已有值
+UPDATE `bs_config`
+SET `value` = JSON_SET(`value`, '$.siteUrl', COALESCE(JSON_EXTRACT(`value`, '$.siteUrl'), 'https://bitspark.dev'))
+WHERE `name` = 'web_config';

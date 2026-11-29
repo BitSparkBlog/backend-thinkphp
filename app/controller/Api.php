@@ -467,7 +467,7 @@ class Api extends BaseController
 
         $current = $this->configs()['web_config'] ?? [];
         $result = [];
-        foreach (['title', 'subtitle', 'seoDescription', 'keywords'] as $key) {
+        foreach (['title', 'subtitle', 'siteUrl', 'seoDescription', 'keywords'] as $key) {
             if (array_key_exists($key, $payload)) {
                 $current[$key] = trim((string) $payload[$key]);
             }
