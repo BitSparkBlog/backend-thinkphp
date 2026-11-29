@@ -511,11 +511,61 @@ class Api extends BaseController
         }
         $result['github'] = $result['github'] ?? '';
 
+        // 社交图标列表：后台可增删并自选图标，完整替换 web_config.social
+        if (array_key_exists('social', $payload)) {
+            $socialRows = is_array($payload['social']) ? $payload['social'] : [];
+            $social = [];
+            foreach ($socialRows as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $name = trim((string) ($entry['name'] ?? ''));
+                if ($name === '') {
+                    continue;
+                }
+                $social[] = [
+                    'name' => $name,
+                    'url' => trim((string) ($entry['url'] ?? '')),
+                    'icon' => trim((string) ($entry['icon'] ?? '')),
+                ];
+            }
+            $current['social'] = $social;
+        }
+        $result['social'] = (array) ($current['social'] ?? []);
+
+        // 技术栈列表：后台可增删并自选图标，写入 about_section.technology
+        $technologyList = null;
+        if (array_key_exists('technologyList', $payload)) {
+            $techRows = is_array($payload['technologyList']) ? $payload['technologyList'] : [];
+            $technologyList = [];
+            foreach ($techRows as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $name = trim((string) ($entry['name'] ?? ''));
+                $icon = trim((string) ($entry['icon'] ?? ''));
+                if ($name === '' || $icon === '') {
+                    continue;
+                }
+                $technologyList[] = ['name' => $name, 'icon' => $icon];
+            }
+            Db::name('about_section')->where('section', 'technology')->update([
+                'value' => json_encode($technologyList, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'update_time' => date('Y-m-d H:i:s'),
+            ]);
+        }
+        if ($technologyList === null) {
+            $technologyList = (array) ($this->about()['technologyList'] ?? []);
+        }
+
         Db::name('config')->where('name', 'web_config')->update([
             'value' => json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ]);
 
-        return $this->ok(array_merge($result, ['webConfig' => $current]));
+        return $this->ok(array_merge($result, [
+            'webConfig' => $current,
+            'technologyList' => $technologyList,
+        ]));
     }
 
     public function saveProfile()
