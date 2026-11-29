@@ -4,6 +4,7 @@ declare (strict_types = 1);
 namespace app\controller;
 
 use app\BaseController;
+use app\common\WatermarkRenderer;
 use think\facade\Cache;
 use think\facade\Db;
 
@@ -11,7 +12,7 @@ class Api extends BaseController
 {
     private const JWT_TTL = 604800;
 
-    /** 图片上传类型 => 存储子目录 */
+    /** 图片上传类型 => 私有原图存储子目录 */
     private const UPLOAD_TYPES = [
         'avatar' => 'avatar',
         'logo' => 'logo',
@@ -19,6 +20,16 @@ class Api extends BaseController
         'favicon' => 'favicon',
         'slide' => 'slide',
         'social' => 'social',
+        'article' => 'article',
+        'album' => 'album',
+        'photo' => 'photo',
+        'wall' => 'wall',
+        'echo' => 'echo',
+        'record' => 'record',
+        'footprint' => 'footprint',
+        'milestone' => 'milestone',
+        'equipment' => 'equipment',
+        'sponsor' => 'sponsor',
     ];
 
     private const PROFILE_KEYS = [
@@ -912,7 +923,8 @@ class Api extends BaseController
         $theme = $configs['theme'] ?? [];
         $interaction = $configs['interaction'] ?? [];
         $webConfig = $configs['web_config'] ?? [];
-        $allowed = ['display', 'interaction'];
+        $watermark = $this->watermarkConfig($configs);
+        $allowed = ['display', 'interaction', 'watermark'];
 
         foreach ($payload['groups'] as $group) {
             $key = is_array($group) ? ($group['key'] ?? '') : '';
@@ -952,12 +964,70 @@ class Api extends BaseController
                     ];
                 }
                 $interaction = $next;
+            } elseif ($key === 'watermark') {
+                foreach ($items as $item) {
+                    if (!is_array($item) || !isset($item['key'])) {
+                        continue;
+                    }
+                    $value = $item['value'] ?? null;
+                    switch ($item['key']) {
+                        case 'enabled':
+                            $watermark['enabled'] = (bool) $value;
+                            break;
+                        case 'text':
+                            $watermark['text'] = mb_substr(trim((string) $value), 0, 60);
+                            break;
+                        case 'mode':
+                            $watermark['mode'] = in_array($value, ['tile', 'single'], true) ? $value : 'tile';
+                            break;
+                        case 'position':
+                            $watermark['position'] = in_array(
+                                $value,
+                                ['top-left', 'top-right', 'center', 'bottom-left', 'bottom-right'],
+                                true
+                            ) ? $value : 'bottom-right';
+                            break;
+                        case 'fontSize':
+                            $watermark['fontSize'] = max(10, min(72, (int) $value));
+                            break;
+                        case 'opacity':
+                            $watermark['opacity'] = max(5, min(80, (int) $value));
+                            break;
+                        case 'color':
+                            $watermark['color'] = preg_match('/^#[0-9a-f]{6}$/i', (string) $value)
+                                ? strtolower((string) $value) : '#ffffff';
+                            break;
+                        case 'excludeDirs':
+                            $dirs = preg_split('/[,，\s]+/', (string) $value, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                            $watermark['excludeDirs'] = array_values(array_filter(
+                                array_unique(array_map(
+                                    fn($dir) => preg_match('/^[a-z0-9-]+$/i', $dir) ? strtolower($dir) : '',
+                                    $dirs
+                                ))
+                            ));
+                            break;
+                    }
+                }
             }
         }
 
         $json = fn($value) => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        foreach (['theme' => $theme, 'interaction' => $interaction, 'web_config' => $webConfig] as $name => $value) {
-            Db::name('config')->where('name', $name)->update(['value' => $json($value)]);
+        foreach ([
+            'theme' => $theme,
+            'interaction' => $interaction,
+            'web_config' => $webConfig,
+            'watermark' => $watermark,
+        ] as $name => $value) {
+            $row = Db::name('config')->where('name', $name)->find();
+            if ($row) {
+                Db::name('config')->where('name', $name)->update(['value' => $json($value)]);
+            } else {
+                Db::name('config')->insert([
+                    'id' => $this->uuid(),
+                    'name' => $name,
+                    'value' => $json($value),
+                ]);
+            }
         }
 
         return $this->ok([
@@ -965,6 +1035,7 @@ class Api extends BaseController
                 'theme' => $theme,
                 'interaction' => $interaction,
                 'web_config' => $webConfig,
+                'watermark' => $watermark,
             ]),
             'webConfig' => $webConfig,
         ]);
@@ -1275,7 +1346,8 @@ class Api extends BaseController
         // 文件名用 UUID v4，不使用用户原始文件名，避免路径穿越与重名覆盖
         $name = $this->uuid() . '.' . $ext;
 
-        $dir = root_path() . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . $dirName;
+        // 原图存到 Web 根目录之外，只能经 /image/:path 访问并由服务端加水印
+        $dir = $this->originalImageDir() . DIRECTORY_SEPARATOR . $dirName;
         if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
             return $this->fail('上传目录创建失败');
         }
@@ -1286,7 +1358,211 @@ class Api extends BaseController
             return $this->fail('图片保存失败');
         }
 
-        return $this->ok(['url' => '/uploads/' . $dirName . '/' . $name]);
+        return $this->ok(['url' => '/image/' . $dirName . '/' . $name]);
+    }
+
+    /**
+     * 图片访问入口：原图保存在 Web 根目录之外，只有走这个链接时才动态加水印。
+     * 兼容历史 /uploads/... 地址（物理文件存在时由 Web 服务器直出，不存在时回落到这里）。
+     */
+    public function serveImage(string $path)
+    {
+        $path = str_replace('\\', '/', $path);
+        if (!preg_match('/^([a-z0-9-]+)\/([a-f0-9-]{36})\.(jpg|jpeg|png|webp|gif)$/i', $path, $matches)) {
+            return $this->fail('图片地址无效', 400);
+        }
+
+        $dir = strtolower($matches[1]);
+        $ext = strtolower($matches[3]);
+        $relative = $dir . '/' . $matches[2] . '.' . $ext;
+        $original = $this->originalImageDir() . DIRECTORY_SEPARATOR . $dir . DIRECTORY_SEPARATOR . $matches[2] . '.' . $ext;
+        if (!is_file($original)) {
+            $legacy = root_path() . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . $relative;
+            if (!is_file($legacy)) {
+                return $this->fail('图片不存在', 400);
+            }
+            $original = $legacy;
+        }
+
+        $config = $this->watermarkConfig();
+        $needWatermark = $config['enabled'] && !in_array($dir, $config['excludeDirs'], true);
+
+        if (!$needWatermark) {
+            return $this->imageResponse($original, $ext, '', false);
+        }
+
+        $cacheDir = root_path() . 'runtime' . DIRECTORY_SEPARATOR . 'watermark';
+        $cacheKey = md5($relative . '|' . filemtime($original) . '|' . md5(json_encode($config, JSON_UNESCAPED_UNICODE)));
+        $cached = $cacheDir . DIRECTORY_SEPARATOR . $cacheKey . '.' . $ext;
+
+        if (!is_file($cached)) {
+            $rendered = $this->renderWatermark($original, $ext, $config);
+            if ($rendered === null) {
+                // 无 GD / 无可用中文字体时退回原图，避免图片完全不可访问
+                return $this->imageResponse($original, $ext, $cacheKey, false);
+            }
+            if (!is_dir($cacheDir) && !mkdir($cacheDir, 0755, true) && !is_dir($cacheDir)) {
+                return $this->imageResponse($original, $ext, $cacheKey, false);
+            }
+            if (file_put_contents($cached, $rendered) === false) {
+                return $this->imageResponse($original, $ext, $cacheKey, false);
+            }
+        }
+
+        return $this->imageResponse($cached, $ext, $cacheKey, true);
+    }
+
+    /** 私有原图根目录：不在 public 下，Web 服务器无法直接访问 */
+    private function originalImageDir(): string
+    {
+        return root_path() . 'storage' . DIRECTORY_SEPARATOR . 'uploads';
+    }
+
+    /** 水印配置归一化：数据库未写入时使用默认值，保证升级后开箱可用 */
+    private function watermarkConfig(array $configs = []): array
+    {
+        if (!$configs) {
+            $configs = $this->configs();
+        }
+        $raw = $configs['watermark'] ?? [];
+        if (!is_array($raw)) {
+            $raw = [];
+        }
+        $dirs = $raw['excludeDirs'] ?? [];
+        if (is_string($dirs)) {
+            $dirs = preg_split('/[,，\s]+/', $dirs, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        }
+        $dirs = is_array($dirs) ? array_values(array_filter(array_map(
+            fn($dir) => preg_match('/^[a-z0-9-]+$/i', (string) $dir) ? strtolower((string) $dir) : '',
+            $dirs
+        ))) : [];
+
+        return [
+            'enabled' => (bool) ($raw['enabled'] ?? false),
+            'text' => (string) ($raw['text'] ?? 'BITSPARK · 禁止转载'),
+            'mode' => in_array($raw['mode'] ?? '', ['tile', 'single'], true) ? $raw['mode'] : 'tile',
+            'position' => in_array(
+                $raw['position'] ?? '',
+                ['top-left', 'top-right', 'center', 'bottom-left', 'bottom-right'],
+                true
+            ) ? $raw['position'] : 'bottom-right',
+            'fontSize' => max(10, min(72, (int) ($raw['fontSize'] ?? 20))),
+            'opacity' => max(5, min(80, (int) ($raw['opacity'] ?? 18))),
+            'color' => preg_match('/^#[0-9a-f]{6}$/i', (string) ($raw['color'] ?? ''))
+                ? strtolower((string) $raw['color']) : '#ffffff',
+            'excludeDirs' => $dirs,
+        ];
+    }
+
+    /** 中文字体查找：优先项目自带字体，其次常见系统字体 */
+    private function watermarkFont(): ?string
+    {
+        return WatermarkRenderer::resolveFont(root_path());
+    }
+
+    /** 水印渲染：Web SAPI 有 GD/FreeType 时进程内处理，否则交给带 GD 的 PHP CLI */
+    private function renderWatermark(string $original, string $ext, array $config): ?string
+    {
+        if (function_exists('imagecreatetruecolor') && function_exists('imagettftext')) {
+            return WatermarkRenderer::render($original, $ext, $config, $this->watermarkFont());
+        }
+        return $this->renderWatermarkViaCli($original, $ext, $config);
+    }
+
+    /** CLI 兜底：本地 Web PHP 未编译 GD 时，用同机 PHP CLI 生成水印图 */
+    private function renderWatermarkViaCli(string $original, string $ext, array $config): ?string
+    {
+        $php = (string) (getenv('WATERMARK_PHP_BIN') ?: '');
+        $webDir = dirname(PHP_BINARY);
+        $candidates = [
+            $php,
+            PHP_BINDIR . DIRECTORY_SEPARATOR . 'php',
+            PHP_BINDIR . DIRECTORY_SEPARATOR . 'php.exe',
+            $webDir . DIRECTORY_SEPARATOR . 'php',
+            $webDir . DIRECTORY_SEPARATOR . 'php.exe',
+            '/usr/bin/php',
+            '/usr/local/bin/php',
+        ];
+        // Windows 宝塔把各版本 PHP 放在同级目录，扫描出带 FreeType 的那个
+        foreach (glob(dirname($webDir) . DIRECTORY_SEPARATOR . '*' . DIRECTORY_SEPARATOR . 'php.exe') ?: [] as $bin) {
+            $candidates[] = $bin;
+        }
+        foreach (glob('/usr/bin/php*') ?: [] as $bin) {
+            $candidates[] = $bin;
+        }
+
+        $binCache = root_path() . 'runtime' . DIRECTORY_SEPARATOR . 'watermark_php_bin.txt';
+        if (is_file($binCache)) {
+            array_unshift($candidates, trim((string) file_get_contents($binCache)));
+        }
+
+        $chosen = '';
+        foreach (array_unique(array_filter($candidates)) as $bin) {
+            if (!is_file($bin) || !is_executable($bin)) {
+                continue;
+            }
+            $probe = escapeshellarg($bin) . ' -r ' . escapeshellarg('echo (PHP_VERSION_ID >= 80000 && function_exists(\'imagettftext\'))?"1":"0";') . ' 2>&1';
+            $out = [];
+            $code = 1;
+            @exec($probe, $out, $code);
+            if ($code === 0 && trim(implode('', $out)) === '1') {
+                $chosen = $bin;
+                break;
+            }
+        }
+        if ($chosen === '') {
+            return null;
+        }
+
+        $cacheDir = root_path() . 'runtime' . DIRECTORY_SEPARATOR . 'watermark';
+        if (!is_dir($cacheDir) && !mkdir($cacheDir, 0755, true) && !is_dir($cacheDir)) {
+            return null;
+        }
+        @file_put_contents($binCache, $chosen);
+
+        $configFile = tempnam(sys_get_temp_dir(), 'wmcfg');
+        $output = $cacheDir . DIRECTORY_SEPARATOR . 'cli-' . md5($original . json_encode($config)) . '.' . $ext;
+        if ($configFile === false) {
+            return null;
+        }
+        file_put_contents($configFile, json_encode($config, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $script = root_path() . 'scripts' . DIRECTORY_SEPARATOR . 'watermark_render.php';
+        $command = escapeshellarg($chosen)
+            . ' ' . escapeshellarg($script)
+            . ' ' . escapeshellarg($original)
+            . ' ' . escapeshellarg($output)
+            . ' ' . escapeshellarg($configFile)
+            . ' ' . escapeshellarg(root_path())
+            . ' 2>&1';
+        $out = [];
+        $code = 1;
+        @exec($command, $out, $code);
+        @unlink($configFile);
+
+        if ($code !== 0 || !is_file($output)) {
+            return null;
+        }
+        $bytes = (string) file_get_contents($output);
+        @unlink($output);
+        return $bytes !== '' ? $bytes : null;
+    }
+
+    /** 统一图片响应：带上缓存头，并用自定义头标记是否真正叠加了水印 */
+    private function imageResponse(string $file, string $ext, string $etag, bool $watermarked)
+    {
+        $mimes = [
+            'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png',
+            'webp' => 'image/webp', 'gif' => 'image/gif',
+        ];
+        $headers = [
+            'Content-Type' => $mimes[$ext] ?? 'application/octet-stream',
+            'Cache-Control' => 'public, max-age=86400',
+            'X-Image-Watermark' => $watermarked ? 'applied' : 'none',
+        ];
+        if ($etag !== '') {
+            $headers['ETag'] = '"' . $etag . '"';
+        }
+        return response((string) file_get_contents($file), 200, $headers);
     }
 
     public function createCate()
@@ -2222,6 +2498,42 @@ class Api extends BaseController
                 'items' => array_map(fn($item) => [
                     'key' => $item['key'], 'label' => $item['label'], 'type' => $item['type'], 'value' => $item['value'],
                 ], $configs['interaction'] ?? []),
+            ],
+            [
+                'key' => 'watermark', 'label' => '图片水印', 'en' => 'WATERMARK',
+                'items' => (function () use ($configs) {
+                    $wm = $this->watermarkConfig($configs);
+                    return [
+                        ['key' => 'enabled', 'label' => '启用图片水印', 'type' => 'switch', 'value' => $wm['enabled'], 'hint' => '原图仍保存在服务器，仅通过图片链接访问时叠加'],
+                        ['key' => 'text', 'label' => '水印文字', 'type' => 'text', 'value' => $wm['text'], 'hint' => '中文字体需按 README 安装，留空则不叠字'],
+                        [
+                            'key' => 'mode', 'label' => '水印模式', 'type' => 'select', 'value' => $wm['mode'],
+                            'options' => [
+                                ['label' => '平铺整图', 'value' => 'tile'],
+                                ['label' => '单处水印', 'value' => 'single'],
+                            ],
+                        ],
+                        [
+                            'key' => 'position', 'label' => '单处位置', 'type' => 'select', 'value' => $wm['position'],
+                            'options' => [
+                                ['label' => '左上', 'value' => 'top-left'],
+                                ['label' => '右上', 'value' => 'top-right'],
+                                ['label' => '居中', 'value' => 'center'],
+                                ['label' => '左下', 'value' => 'bottom-left'],
+                                ['label' => '右下', 'value' => 'bottom-right'],
+                            ],
+                            'hint' => '仅在「单处水印」模式下生效',
+                        ],
+                        ['key' => 'fontSize', 'label' => '字号', 'type' => 'number', 'value' => $wm['fontSize'], 'min' => 10, 'max' => 72],
+                        ['key' => 'opacity', 'label' => '浓度', 'type' => 'number', 'value' => $wm['opacity'], 'min' => 5, 'max' => 80, 'hint' => '5–80，数值越大越明显'],
+                        ['key' => 'color', 'label' => '颜色', 'type' => 'color', 'value' => $wm['color']],
+                        [
+                            'key' => 'excludeDirs', 'label' => '跳过目录', 'type' => 'text',
+                            'value' => implode(',', $wm['excludeDirs']),
+                            'hint' => '逗号分隔，如 favicon,logo,logo-dark,avatar；这些目录的图片不加水印',
+                        ],
+                    ];
+                })(),
             ],
         ];
     }

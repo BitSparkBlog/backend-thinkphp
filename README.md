@@ -30,10 +30,15 @@ app/
 config/                  应用、数据库、缓存等配置
 database/
   bitspark.sql           26 张表结构 + 管理员与配置种子数据
+  migration_watermark.sql 旧库补水印配置（幂等）
 route/app.php            API 路由注册
+app/common/WatermarkRenderer.php  GD 水印渲染器（Web/CLI 共用）
+scripts/watermark_render.php      Web 无 GD 时的 CLI 渲染入口
 public/                  Web 入口（站点运行目录）
   dist/                  前端构建产物，Index 控制器直接输出
-  uploads/               上传图片目录
+  uploads/               历史上传图片目录（新上传不再写入此处）
+storage/uploads/        新上传原图私有目录，Web 无法直接访问
+runtime/watermark/      加水印后的图片缓存
 ```
 
 ## 快速开始
@@ -44,7 +49,7 @@ public/                  Web 入口（站点运行目录）
 composer install
 ```
 
-确认 PHP 已启用 `pdo_mysql` 扩展。
+确认 PHP 已启用 `pdo_mysql`、`mbstring`、`curl`、`openssl`、`fileinfo`、`gd` 扩展；`gd` 用于图片水印，未启用时会尝试同机 PHP CLI 渲染。
 
 ### 2. 配置数据库
 
@@ -90,7 +95,7 @@ php think run
 在宝塔「软件商店」安装：
 
 - **Nginx**（或 Apache，二选一）
-- **PHP 8.0+**（推荐 8.1 / 8.2），在 PHP 设置 → 安装扩展中启用 `pdo_mysql`、`mbstring`、`curl`、`openssl`、`fileinfo`
+- **PHP 8.0+**（推荐 8.1 / 8.2），在 PHP 设置 → 安装扩展中启用 `pdo_mysql`、`mbstring`、`curl`、`openssl`、`fileinfo`、`gd`（图片水印需要）
 - **MySQL 5.7+**（或 MariaDB 10.5+），字符集统一 `utf8mb4`
 - **Composer**（用于安装后端依赖；若已本地安装好 `vendor` 并一并上传，可跳过）
 
@@ -215,6 +220,28 @@ pnpm build
 | 改了代码仍是旧页面 | `dist` 未更新或浏览器缓存 | 覆盖 `public/dist`，强刷浏览器 |
 | 后台接口 401 | 令牌过期，或 `JWT_SECRET` 被改动 | 重新登录；若改过密钥，AI 密钥也需重填 |
 
+## 图片水印
+
+后台「系统设置 → 图片水印」可配置开关、文字、平铺/单处模式、位置、字号、浓度、颜色与跳过目录。保存后立即生效，已上传的图片无需重新上传。
+
+实现要点：
+
+- **原图私有**：上传接口把原图写入 `storage/uploads/<类型>/<UUID>.<扩展名>`，该目录在 Web 根目录之外，无法直接下载。
+- **链接加水印**：接口返回 `/image/<类型>/<文件名>`，访问时由 `GET /image/:path` 动态叠加水印；历史 `/uploads/:path` 链接在物理文件不存在时也会回落到该入口。
+- **缓存**：结果缓存在 `runtime/watermark/`，文件名包含配置指纹与原图修改时间；改配置或换图会自动失效。该目录需可写。
+- **跳过目录**：默认 `favicon,logo,logo-dark,avatar`，避免站点标识与头像被加水印；文章、轮播、相册等目录默认会加。
+- **动图**：GIF 只处理首帧，输出为静态图。
+
+中文字体按以下顺序查找，命中第一个即使用：
+
+1. `storage/fonts/watermark.ttf`（或 `watermark.ttc`）——推荐把项目授权的中文字体放在这里
+2. Linux 常见文泉驿 / Noto CJK 字体
+3. Windows 系统自带的微软雅黑 / 黑体
+
+Linux 宝塔若没有中文字体，可执行 `yum install -y wqy-microhei-fonts`（CentOS）或 `apt install -y fonts-wqy-microhei`（Debian/Ubuntu）后重启 PHP。
+
+Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `imagettftext`）调用 `scripts/watermark_render.php` 渲染；可用环境变量 `WATERMARK_PHP_BIN` 指定 CLI 路径，探测结果缓存在 `runtime/watermark_php_bin.txt`。若两者都不可用，则回退返回原图，不会让图片无法访问。
+
 ## API 接口
 
 所有接口统一返回：
@@ -236,10 +263,12 @@ pnpm build
 | `PUT` | `/api/config/profile` | 保存统一个人资料（需 JWT），字段白名单：姓名、头像、年龄、职位、角色、所在地、邮箱、GitHub、电话、签名、简介、标签、MBTI、家的经度 `homeLongitude` 与纬度 `homeLatitude`（供足迹地图飞线起点使用，经度 -180~180、纬度 -90~90，允许传空值清空） |
 | `PUT` | `/api/config/brand` | 保存品牌标识（需 JWT），字段白名单：`logo` / `logoDark` / `favicon` |
 | `PUT` | `/api/config/site` | 保存网站设置（需 JWT），字段白名单：`title` / `subtitle` / `siteUrl` / `seoDescription` / `keywords` / `siteStartDate` / `icp` / `police` / `copyright` / `github` / `powered`；站点字段写入 `web_config`（`siteUrl` 供友链页本站信息展示），`siteStartDate` 写入 `bs_config.site_start_date`（格式 `YYYY-MM-DDTHH:mm`，兼容纯日期并补 `T00:00`，前台运行时间读此项），`icp` / `police` 写入 `beian[0]` / `beian[1].label`，`copyright` 写 `footer`、`github` 写 `social[GitHub].url`、`powered` 写 `powered`；`social` 数组完整替换 `web_config.social`（name/url/icon；`type=image` 时额外存 `image` 图片地址，缺省 link 兼容旧配置），`technologyList` 数组（name/icon）写入 `about_section.technology`；返回保存后的字段、完整 `webConfig` 与 `technologyList` |
-| `PUT` | `/api/config/settings` | 保存显示 / 互动两组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`；页脚信息已合并到 `/api/config/site`；返回保存后的 groups 与 webConfig |
+| `PUT` | `/api/config/settings` | 保存显示 / 互动 / 图片水印三组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`，watermark 写 `bs_config.watermark`；页脚信息已合并到 `/api/config/site`；返回保存后的 groups 与 webConfig |
 | `POST` | `/api/ai/write` | AI 编写（需 JWT），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
-| `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social`（社交图标），表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/<type>/<uuid>.<ext>" }` |
+| `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
+| `GET` | `/image/:path` | 公开访问图片，按水印配置实时叠加并返回；`path` 为 `<type>/<uuid>.<ext>` |
+| `GET` | `/uploads/:path` | 兼容历史图片链接，行为同上 |
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |
 | `PUT` | `/api/cate/:id` | 更新分类（需 JWT），字段同上 |
 | `DELETE` | `/api/cate/:id` | 删除分类（需 JWT，软删除） |
@@ -308,6 +337,8 @@ pnpm build
 - 展示：相册、照片、友链、赞助档位、赞助记录、品牌、足迹、里程碑、装备、RSS
 - 配置：站点配置、关于我分段、简历分段
 - 统计：后台动态日志、月度访问统计
+
+`bs_config.watermark` 保存图片水印配置。旧库可执行 `mysql -u root -p bitspark < database/migration_watermark.sql` 幂等补默认值；即使不执行，后台首次保存「图片水印」时也会自动写入。
 
 控制台的流量趋势直接读取 `bs_traffic_stat`，最近动态直接读取 `bs_admin_log`；指标卡仍由业务表实时聚合，不使用前端虚拟数据。
 
