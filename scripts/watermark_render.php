@@ -2,8 +2,9 @@
 declare(strict_types=1);
 
 /**
- * CLI 水印渲染兜底：Web SAPI 未编译 GD/FreeType 时由 PHP CLI 生成水印图。
+ * CLI 兜底：Web SAPI 未编译 GD/FreeType 时，由 PHP CLI 生成水印图或转换 WebP。
  * 用法：php watermark_render.php <原图> <输出图> <配置JSON文件> <项目根目录>
+ * 配置含 __webp=true 时执行 WebP 转换（仅需 GD），否则按水印配置渲染。
  */
 
 require __DIR__ . '/../app/common/WatermarkRenderer.php';
@@ -24,8 +25,12 @@ if (!is_array($config)) {
 }
 
 $ext = strtolower(pathinfo($original, PATHINFO_EXTENSION));
-$font = WatermarkRenderer::resolveFont($root);
-$bytes = WatermarkRenderer::render($original, $ext, $config, $font);
+if (!empty($config['__webp'])) {
+    $bytes = WatermarkRenderer::toWebP($original, $ext, (int) ($config['__webpQuality'] ?? 80));
+} else {
+    $font = WatermarkRenderer::resolveFont($root);
+    $bytes = WatermarkRenderer::render($original, $ext, $config, $font);
+}
 if ($bytes === null) {
     fwrite(STDERR, "render failed\n");
     exit(2);

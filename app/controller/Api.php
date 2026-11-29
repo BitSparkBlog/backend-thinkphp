@@ -1349,21 +1349,79 @@ class Api extends BaseController
         }
 
         // 文件名用 UUID v4，不使用用户原始文件名，避免路径穿越与重名覆盖
-        $name = $this->uuid() . '.' . $ext;
+        $uuid = $this->uuid();
 
-        // 原图存到 Web 根目录之外，只能经 /image/:path 访问并由服务端加水印
+        // 图片存到 Web 根目录之外，只能经 /image/:path 访问并由服务端加水印
         $dir = $this->originalImageDir() . DIRECTORY_SEPARATOR . $dirName;
         if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
             return $this->fail('上传目录创建失败');
         }
 
-        try {
-            $file->move($dir, $name);
-        } catch (\Throwable $e) {
-            return $this->fail('图片保存失败');
+        // JPG / PNG 上传时重编码为 WebP 压缩存储；GIF（保动画）与已是 WebP 的原样保存。
+        // 转码失败回退原格式，保证上传永远可用。
+        $finalExt = $ext;
+        $stored = false;
+        $webp = $this->encodeToWebP($file->getPathname(), $ext);
+        if ($webp !== null) {
+            $finalExt = 'webp';
+            $stored = @file_put_contents($dir . DIRECTORY_SEPARATOR . $uuid . '.webp', $webp) !== false;
+            if (!$stored) {
+                return $this->fail('图片保存失败');
+            }
+        }
+        if (!$stored) {
+            try {
+                $file->move($dir, $uuid . '.' . $finalExt);
+            } catch (\Throwable $e) {
+                return $this->fail('图片保存失败');
+            }
         }
 
-        return $this->ok(['url' => '/image/' . $dirName . '/' . $name]);
+        return $this->ok(['url' => '/image/' . $dirName . '/' . $uuid . '.' . $finalExt]);
+    }
+
+    /**
+     * 把 JPG / PNG 重编码为 WebP（质量 80）。
+     * Web SAPI 有 GD 时进程内处理，否则交给带 GD 的 PHP CLI；都不支持时返回 null 回退原样。
+     */
+    private function encodeToWebP(string $source, string $ext): ?string
+    {
+        if (!in_array($ext, ['jpg', 'jpeg', 'png'], true)) {
+            return null;
+        }
+
+        if (function_exists('imagewebp')) {
+            return WatermarkRenderer::toWebP($source, $ext, 80);
+        }
+
+        $bin = $this->cliPhpBinary('imagewebp');
+        if ($bin === '') {
+            return null;
+        }
+        $configFile = tempnam(sys_get_temp_dir(), 'webp');
+        $output = tempnam(sys_get_temp_dir(), 'webpout');
+        if ($configFile === false || $output === false) {
+            @unlink($configFile === false ? '' : $configFile);
+            @unlink($output === false ? '' : $output);
+            return null;
+        }
+        file_put_contents($configFile, json_encode(['__webp' => true, '__webpQuality' => 80]));
+
+        $script = root_path() . 'scripts' . DIRECTORY_SEPARATOR . 'watermark_render.php';
+        $command = escapeshellarg($bin)
+            . ' ' . escapeshellarg($script)
+            . ' ' . escapeshellarg($source)
+            . ' ' . escapeshellarg($output)
+            . ' ' . escapeshellarg($configFile)
+            . ' ' . escapeshellarg(root_path())
+            . ' 2>&1';
+        $out = [];
+        $code = 1;
+        @exec($command, $out, $code);
+        @unlink($configFile);
+        $bytes = ($code === 0 && is_file($output)) ? (string) file_get_contents($output) : '';
+        @unlink($output);
+        return $bytes !== '' ? $bytes : null;
     }
 
     /**
@@ -1496,8 +1554,11 @@ class Api extends BaseController
         return $this->renderWatermarkViaCli($original, $ext, $config);
     }
 
-    /** CLI 兜底：本地 Web PHP 未编译 GD 时，用同机 PHP CLI 生成水印图 */
-    private function renderWatermarkViaCli(string $original, string $ext, array $config): ?string
+    /**
+     * 查找可用的 PHP CLI 兜底解释器。
+     * $requireFunction 为必须支持的函数：文字水印要 imagettftext（FreeType），WebP 转换只要 imagewebp。
+     */
+    private function cliPhpBinary(string $requireFunction): string
     {
         $php = (string) (getenv('WATERMARK_PHP_BIN') ?: '');
         $webDir = dirname(PHP_BINARY);
@@ -1510,7 +1571,7 @@ class Api extends BaseController
             '/usr/bin/php',
             '/usr/local/bin/php',
         ];
-        // Windows 宝塔把各版本 PHP 放在同级目录，扫描出带 FreeType 的那个
+        // Windows 宝塔把各版本 PHP 放在同级目录，扫描出满足条件的那个
         foreach (glob(dirname($webDir) . DIRECTORY_SEPARATOR . '*' . DIRECTORY_SEPARATOR . 'php.exe') ?: [] as $bin) {
             $candidates[] = $bin;
         }
@@ -1518,25 +1579,33 @@ class Api extends BaseController
             $candidates[] = $bin;
         }
 
-        $binCache = root_path() . 'runtime' . DIRECTORY_SEPARATOR . 'watermark_php_bin.txt';
+        $binCache = root_path() . 'runtime' . DIRECTORY_SEPARATOR
+            . ($requireFunction === 'imagewebp' ? 'webp_php_bin.txt' : 'watermark_php_bin.txt');
         if (is_file($binCache)) {
             array_unshift($candidates, trim((string) file_get_contents($binCache)));
         }
 
-        $chosen = '';
+        $expression = '(PHP_VERSION_ID >= 80000 && function_exists(' . var_export($requireFunction, true) . '))?"1":"0"';
         foreach (array_unique(array_filter($candidates)) as $bin) {
             if (!is_file($bin) || !is_executable($bin)) {
                 continue;
             }
-            $probe = escapeshellarg($bin) . ' -r ' . escapeshellarg('echo (PHP_VERSION_ID >= 80000 && function_exists(\'imagettftext\'))?"1":"0";') . ' 2>&1';
+            $probe = escapeshellarg($bin) . ' -r ' . escapeshellarg('echo ' . $expression . ';') . ' 2>&1';
             $out = [];
             $code = 1;
             @exec($probe, $out, $code);
             if ($code === 0 && trim(implode('', $out)) === '1') {
-                $chosen = $bin;
-                break;
+                @file_put_contents($binCache, $bin);
+                return $bin;
             }
         }
+        return '';
+    }
+
+    /** CLI 兜底：本地 Web PHP 未编译 GD 时，用同机 PHP CLI 生成水印图 */
+    private function renderWatermarkViaCli(string $original, string $ext, array $config): ?string
+    {
+        $chosen = $this->cliPhpBinary('imagettftext');
         if ($chosen === '') {
             return null;
         }
@@ -1545,7 +1614,6 @@ class Api extends BaseController
         if (!is_dir($cacheDir) && !mkdir($cacheDir, 0755, true) && !is_dir($cacheDir)) {
             return null;
         }
-        @file_put_contents($binCache, $chosen);
 
         $configFile = tempnam(sys_get_temp_dir(), 'wmcfg');
         $output = $cacheDir . DIRECTORY_SEPARATOR . 'cli-' . md5($original . json_encode($config)) . '.' . $ext;

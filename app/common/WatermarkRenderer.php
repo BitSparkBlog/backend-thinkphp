@@ -87,6 +87,46 @@ class WatermarkRenderer
         return is_string($bytes) && $bytes !== '' ? $bytes : null;
     }
 
+    /**
+     * 上传压缩：把 JPG / PNG 重编码为 WebP（默认质量 80），保留透明通道。
+     * GD 不支持 WebP 或源图无法解码时返回 null，由调用方回退原样保存。
+     */
+    public static function toWebP(string $original, string $ext, int $quality = 80): ?string
+    {
+        if (!function_exists('imagewebp')) {
+            return null;
+        }
+        $source = match (strtolower($ext)) {
+            'jpg', 'jpeg' => @imagecreatefromjpeg($original),
+            'png' => @imagecreatefrompng($original),
+            default => false,
+        };
+        if (!$source) {
+            return null;
+        }
+
+        $width = imagesx($source);
+        $height = imagesy($source);
+        if ($width <= 0 || $height <= 0) {
+            imagedestroy($source);
+            return null;
+        }
+
+        // JPEG 无 alpha；统一走真彩画布 + 全透明底，确保 PNG 透明通道不丢
+        $canvas = imagecreatetruecolor($width, $height);
+        imagealphablending($canvas, false);
+        imagesavealpha($canvas, true);
+        imagefill($canvas, 0, 0, imagecolorallocatealpha($canvas, 0, 0, 0, 127));
+        imagecopy($canvas, $source, 0, 0, 0, 0, $width, $height);
+        imagedestroy($source);
+
+        ob_start();
+        $ok = imagewebp($canvas, null, max(1, min(100, $quality)));
+        $bytes = ob_get_clean();
+        imagedestroy($canvas);
+        return ($ok && is_string($bytes) && $bytes !== '') ? $bytes : null;
+    }
+
     /** 文字水印：返回 false 表示无可用文字可绘制 */
     private static function drawText($canvas, array $config, ?string $font, int $width, int $height): bool
     {
