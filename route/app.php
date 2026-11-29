@@ -3,6 +3,7 @@ use think\facade\Route;
 
 Route::post('api/login', 'api/login');
 Route::get('api/captcha', 'api/captcha');
+Route::get('api/me', 'api/me');
 Route::get('api/bootstrap', 'api/bootstrap');
 Route::get('api/:resource', 'api/resource');
 Route::get('api/:resource/:id', 'api/item');

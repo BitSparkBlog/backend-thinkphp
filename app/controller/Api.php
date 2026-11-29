@@ -9,6 +9,8 @@ use think\facade\Db;
 
 class Api extends BaseController
 {
+    private const JWT_TTL = 604800;
+
     private const RESOURCES = [
         'admin_user', 'article', 'cate', 'tag', 'comment', 'wall', 'echo', 'record',
         'record_comment', 'album', 'photo', 'link', 'sponsor_tier', 'sponsor_record',
@@ -171,7 +173,27 @@ class Api extends BaseController
             'username' => $user['username'],
             'nickname' => $user['nickname'],
             'role' => $user['role'],
-            'token' => hash('sha256', $user['id'] . $user['username'] . time()),
+            'token' => $this->issueToken($user),
+        ]);
+    }
+
+    public function me()
+    {
+        $auth = (string) $this->request->header('Authorization', '');
+        if (!str_starts_with($auth, 'Bearer ')) {
+            return $this->fail('缺少访问令牌', 401);
+        }
+
+        $claims = $this->verifyToken(substr($auth, 7));
+        if (!$claims) {
+            return $this->fail('令牌无效或已过期', 401);
+        }
+
+        return $this->ok([
+            'id' => $claims['sub'] ?? '',
+            'username' => $claims['username'] ?? '',
+            'role' => $claims['role'] ?? '',
+            'exp' => $claims['exp'] ?? 0,
         ]);
     }
 
@@ -193,6 +215,67 @@ class Api extends BaseController
             return $this->fail('记录不存在', 404);
         }
         return $this->ok($this->decodeJson($name, $row->toArray()));
+    }
+
+    private function issueToken(array $user): string
+    {
+        $now = time();
+        $header = $this->base64UrlEncode((string) json_encode(['typ' => 'JWT', 'alg' => 'HS256'], JSON_UNESCAPED_SLASHES));
+        $payload = $this->base64UrlEncode((string) json_encode([
+            'sub' => $user['id'],
+            'username' => $user['username'],
+            'role' => $user['role'],
+            'iat' => $now,
+            'exp' => $now + self::JWT_TTL,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $signature = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
+
+        return $header . '.' . $payload . '.' . $signature;
+    }
+
+    private function verifyToken(string $token): ?array
+    {
+        $parts = explode('.', $token);
+        if (count($parts) !== 3) {
+            return null;
+        }
+
+        [$header, $payload, $signature] = $parts;
+        $expected = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
+        if (!hash_equals($expected, $signature)) {
+            return null;
+        }
+
+        $head = json_decode($this->base64UrlDecode($header), true);
+        if (!is_array($head) || ($head['alg'] ?? '') !== 'HS256') {
+            return null;
+        }
+
+        $claims = json_decode($this->base64UrlDecode($payload), true);
+        if (!is_array($claims) || !isset($claims['exp']) || (int) $claims['exp'] < time()) {
+            return null;
+        }
+
+        return $claims;
+    }
+
+    private function jwtSecret(): string
+    {
+        return (string) env('JWT_SECRET', 'bitspark-dev-secret-change-me');
+    }
+
+    private function base64UrlEncode(string $data): string
+    {
+        return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+    }
+
+    private function base64UrlDecode(string $data): string
+    {
+        $remainder = strlen($data) % 4;
+        if ($remainder) {
+            $data .= str_repeat('=', 4 - $remainder);
+        }
+        return (string) base64_decode(strtr($data, '-_', '+/'), true);
     }
 
     private function ok(array $data, int $status = 200)

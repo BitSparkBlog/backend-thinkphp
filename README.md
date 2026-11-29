@@ -54,6 +54,7 @@ DB_PASS = your_password
 DB_PORT = 3306
 DB_CHARSET = utf8mb4
 DB_PREFIX = bs_
+JWT_SECRET = replace_with_a_random_string
 ```
 
 ### 3. 初始化数据
@@ -86,7 +87,8 @@ php think run
 | --- | --- | --- |
 | `GET` | `/api/bootstrap` | 一次性返回全部站点数据，含前台内容与后台派生数据 |
 | `GET` | `/api/captcha` | 生成图片验证码，返回 `{ id, image }`，`image` 为 SVG data URI |
-| `POST` | `/api/login` | 管理员登录，需携带验证码 |
+| `POST` | `/api/login` | 管理员登录，需携带验证码，返回 JWT |
+| `GET` | `/api/me` | 校验 `Authorization: Bearer <token>`，返回当前令牌信息 |
 | `GET` | `/api/:resource` | 读取单张业务表 |
 | `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
 
@@ -102,6 +104,8 @@ php think run
 ```
 
 验证码为 4 位字符，缓存 5 分钟，校验后立即失效，防止重放。
+
+登录返回的 `token` 为 HS256 JWT，包含 `sub`、`username`、`role`、`iat`、`exp`，有效期 7 天。前端在后续请求中通过 `Authorization: Bearer <token>` 携带；过期令牌会在本地自动失效。签名密钥来自 `.env` 的 `JWT_SECRET`，生产环境必须替换为随机字符串。
 
 资源接口白名单：`admin_user`、`article`、`cate`、`tag`、`comment`、`wall`、`echo`、`record`、`record_comment`、`album`、`photo`、`link`、`sponsor_tier`、`sponsor_record`、`brand_partner`、`footprint`、`milestone`、`equipment`、`rss`、`config`、`about_section`、`resume`。
 
