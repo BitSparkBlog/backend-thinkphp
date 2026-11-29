@@ -2124,6 +2124,14 @@ class Api extends BaseController
             return null;
         }
 
+        // 令牌只在签发时校验过账号状态；这里按当前库状态复核，
+        // 让停用、删除账号的旧令牌立即失效，角色变更也同步生效。
+        $account = $this->findAccountRow((string) ($claims['sub'] ?? ''));
+        if ($account === [] || (int) ($account['status'] ?? 0) !== 1) {
+            return null;
+        }
+        $claims['role'] = (string) ($account['role'] ?? 'admin');
+
         return $claims;
     }
 
