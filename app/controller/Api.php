@@ -21,6 +21,7 @@ class Api extends BaseController
         'slide' => 'slide',
         'social' => 'social',
         'home-bg' => 'home-bg',
+        'watermark' => 'watermark',
         'article' => 'article',
         'album' => 'album',
         'photo' => 'photo',
@@ -1001,6 +1002,15 @@ class Api extends BaseController
                             $watermark['color'] = preg_match('/^#[0-9a-f]{6}$/i', (string) $value)
                                 ? strtolower((string) $value) : '#ffffff';
                             break;
+                        case 'type':
+                            $watermark['type'] = in_array($value, ['text', 'image'], true) ? $value : 'text';
+                            break;
+                        case 'image':
+                            $watermark['image'] = $this->normalizeWatermarkImage($value);
+                            break;
+                        case 'imageWidth':
+                            $watermark['imageWidth'] = max(16, min(600, (int) $value));
+                            break;
                         case 'excludeDirs':
                             $dirs = preg_split('/[,，\s]+/', (string) $value, -1, PREG_SPLIT_NO_EMPTY) ?: [];
                             $watermark['excludeDirs'] = array_values(array_filter(
@@ -1389,11 +1399,24 @@ class Api extends BaseController
         }
 
         $config = $this->watermarkConfig();
-        // 首页背景图是整屏铺底，强制不加水印，避免受后台「跳过目录」配置影响
-        $needWatermark = $config['enabled'] && $dir !== 'home-bg' && !in_array($dir, $config['excludeDirs'], true);
+        // 首页背景图是整屏铺底、watermark 目录是水印源图，两者强制不加水印
+        $needWatermark = $config['enabled']
+            && $dir !== 'home-bg'
+            && $dir !== 'watermark'
+            && !in_array($dir, $config['excludeDirs'], true);
+
+        // 文章/页面中以 <img> 或 CSS 背景加载时直出原图；只有地址栏直接打开图片链接时才叠加水印。
+        // Sec-Fetch-Dest=image 是浏览器资源子请求的标准标识；无该头时按 Accept 是否含 text/html 回退判断。
+        $fetchDest = strtolower((string) $this->request->header('Sec-Fetch-Dest', ''));
+        $accept = strtolower((string) $this->request->header('Accept', ''));
+        $embedded = $fetchDest === 'image' || ($fetchDest === '' && $accept !== '' && strpos($accept, 'text/html') === false);
+        if ($embedded) {
+            $needWatermark = false;
+        }
 
         if (!$needWatermark) {
-            return $this->imageResponse($original, $ext, '', false);
+            $rawKey = md5($relative . '|' . filemtime($original) . '|raw');
+            return $this->imageResponse($original, $ext, $rawKey, false);
         }
 
         $cacheDir = root_path() . 'runtime' . DIRECTORY_SEPARATOR . 'watermark';
@@ -1444,7 +1467,10 @@ class Api extends BaseController
 
         return [
             'enabled' => (bool) ($raw['enabled'] ?? false),
+            'type' => in_array($raw['type'] ?? '', ['text', 'image'], true) ? $raw['type'] : 'text',
             'text' => (string) ($raw['text'] ?? 'BITSPARK · 禁止转载'),
+            'image' => $this->normalizeWatermarkImage($raw['image'] ?? ''),
+            'imageWidth' => max(16, min(600, (int) ($raw['imageWidth'] ?? 160))),
             'mode' => in_array($raw['mode'] ?? '', ['tile', 'single'], true) ? $raw['mode'] : 'tile',
             'position' => in_array(
                 $raw['position'] ?? '',
@@ -1459,6 +1485,14 @@ class Api extends BaseController
         ];
     }
 
+    /** 水印图片只接受本系统上传到 watermark 目录的地址，防止任意路径读取 */
+    private function normalizeWatermarkImage(mixed $value): string
+    {
+        $value = trim((string) $value);
+        return preg_match('#^/image/watermark/[a-f0-9-]{36}\.(jpg|jpeg|png|webp|gif)$#i', $value)
+            ? $value : '';
+    }
+
     /** 中文字体查找：优先项目自带字体，其次常见系统字体 */
     private function watermarkFont(): ?string
     {
@@ -1468,7 +1502,17 @@ class Api extends BaseController
     /** 水印渲染：Web SAPI 有 GD/FreeType 时进程内处理，否则交给带 GD 的 PHP CLI */
     private function renderWatermark(string $original, string $ext, array $config): ?string
     {
-        if (function_exists('imagecreatetruecolor') && function_exists('imagettftext')) {
+        if (($config['type'] ?? 'text') === 'image' && ($config['image'] ?? '') !== '') {
+            $imagePath = $this->originalImageDir() . DIRECTORY_SEPARATOR . 'watermark'
+                . DIRECTORY_SEPARATOR . basename((string) $config['image']);
+            if (!is_file($imagePath)) {
+                return null; // 水印图丢失时回退原图，避免图片整体不可访问
+            }
+            $config['imagePath'] = $imagePath;
+        }
+        // 图片水印不依赖 FreeType；文字水印仍需字体支撑
+        if (function_exists('imagecreatetruecolor')
+            && (($config['type'] ?? 'text') === 'image' || function_exists('imagettftext'))) {
             return WatermarkRenderer::render($original, $ext, $config, $this->watermarkFont());
         }
         return $this->renderWatermarkViaCli($original, $ext, $config);
@@ -1562,6 +1606,8 @@ class Api extends BaseController
         $headers = [
             'Content-Type' => $mimes[$ext] ?? 'application/octet-stream',
             'Cache-Control' => 'public, max-age=86400',
+            // 同一 URL 会因请求用途返回原图或水印图，必须让缓存按请求类型隔离
+            'Vary' => 'Sec-Fetch-Dest, Accept',
             'X-Image-Watermark' => $watermarked ? 'applied' : 'none',
         ];
         if ($etag !== '') {
@@ -2515,9 +2561,34 @@ class Api extends BaseController
                 'key' => 'watermark', 'label' => '图片水印', 'en' => 'WATERMARK',
                 'items' => (function () use ($configs) {
                     $wm = $this->watermarkConfig($configs);
+                    $textOnly = ['key' => 'type', 'value' => 'text'];
+                    $imageOnly = ['key' => 'type', 'value' => 'image'];
                     return [
-                        ['key' => 'enabled', 'label' => '启用图片水印', 'type' => 'switch', 'value' => $wm['enabled'], 'hint' => '原图仍保存在服务器，仅通过图片链接访问时叠加'],
-                        ['key' => 'text', 'label' => '水印文字', 'type' => 'text', 'value' => $wm['text'], 'hint' => '中文字体需按 README 安装，留空则不叠字'],
+                        ['key' => 'enabled', 'label' => '启用图片水印', 'type' => 'switch', 'value' => $wm['enabled'], 'hint' => '页面内嵌图片始终直出原图；只有单独打开图片链接时才叠加'],
+                        [
+                            'key' => 'type', 'label' => '水印类型', 'type' => 'select', 'value' => $wm['type'],
+                            'options' => [
+                                ['label' => '文字水印', 'value' => 'text'],
+                                ['label' => '图片水印', 'value' => 'image'],
+                            ],
+                        ],
+                        [
+                            'key' => 'text', 'label' => '水印文字', 'type' => 'text',
+                            'value' => $wm['text'], 'hint' => '中文字体需按 README 安装，留空则不叠字',
+                            'visibleWhen' => $textOnly,
+                        ],
+                        [
+                            'key' => 'image', 'label' => '水印图片', 'type' => 'image',
+                            'value' => $wm['image'],
+                            'hint' => 'PNG 透明背景效果最佳；上传后点底部「保存配置」生效',
+                            'visibleWhen' => $imageOnly,
+                        ],
+                        [
+                            'key' => 'imageWidth', 'label' => '水印图宽度', 'type' => 'number',
+                            'value' => $wm['imageWidth'], 'min' => 16, 'max' => 600,
+                            'hint' => '像素，等比缩放；建议不超过原图宽度的三分之一',
+                            'visibleWhen' => $imageOnly,
+                        ],
                         [
                             'key' => 'mode', 'label' => '水印模式', 'type' => 'select', 'value' => $wm['mode'],
                             'options' => [
@@ -2536,9 +2607,20 @@ class Api extends BaseController
                             ],
                             'hint' => '仅在「单处水印」模式下生效',
                         ],
-                        ['key' => 'fontSize', 'label' => '字号', 'type' => 'number', 'value' => $wm['fontSize'], 'min' => 10, 'max' => 72],
-                        ['key' => 'opacity', 'label' => '浓度', 'type' => 'number', 'value' => $wm['opacity'], 'min' => 5, 'max' => 80, 'hint' => '5–80，数值越大越明显'],
-                        ['key' => 'color', 'label' => '颜色', 'type' => 'color', 'value' => $wm['color']],
+                        [
+                            'key' => 'fontSize', 'label' => '字号', 'type' => 'number',
+                            'value' => $wm['fontSize'], 'min' => 10, 'max' => 72,
+                            'visibleWhen' => $textOnly,
+                        ],
+                        [
+                            'key' => 'opacity', 'label' => '浓度', 'type' => 'number',
+                            'value' => $wm['opacity'], 'min' => 5, 'max' => 80,
+                            'hint' => '5–80，数值越大越明显；文字与图片水印通用',
+                        ],
+                        [
+                            'key' => 'color', 'label' => '颜色', 'type' => 'color',
+                            'value' => $wm['color'], 'visibleWhen' => $textOnly,
+                        ],
                         [
                             'key' => 'excludeDirs', 'label' => '跳过目录', 'type' => 'text',
                             'value' => implode(',', $wm['excludeDirs']),

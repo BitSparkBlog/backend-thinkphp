@@ -222,14 +222,17 @@ pnpm build
 
 ## 图片水印
 
-后台「系统设置 → 图片水印」可配置开关、文字、平铺/单处模式、位置、字号、浓度、颜色与跳过目录。保存后立即生效，已上传的图片无需重新上传。
+后台「系统设置 → 图片水印」可配置开关、类型（文字 / 图片）、平铺/单处模式、位置、浓度与跳过目录。文字模式另设文字、字号、颜色；图片模式上传水印图后设置宽度。保存后立即生效，已上传的图片无需重新上传。
+
+**仅直开链接加水印**：文章里的 `<img>`、CSS 背景等页面内嵌请求（`Sec-Fetch-Dest: image`）直出原图；地址栏输入或新标签打开 `/image/...` 链接（`Sec-Fetch-Dest: document`）才叠加水印。响应带 `Vary: Sec-Fetch-Dest, Accept`，同一 URL 的原图与水印图缓存互相隔离。
 
 实现要点：
 
 - **原图私有**：上传接口把原图写入 `storage/uploads/<类型>/<UUID>.<扩展名>`，该目录在 Web 根目录之外，无法直接下载。
-- **链接加水印**：接口返回 `/image/<类型>/<文件名>`，访问时由 `GET /image/:path` 动态叠加水印；历史 `/uploads/:path` 链接在物理文件不存在时也会回落到该入口。
+- **图片水印**：水印图上传到 `watermark` 目录（建议 PNG 透明背景），按 `imageWidth` 等比缩放，`opacity` 控制整体透明度，并复用平铺/单处与位置配置。该目录始终跳过水印，避免自叠。
+- **链接加水印**：接口返回 `/image/<类型>/<文件名>`，访问时由 `GET /image/:path` 按请求用途决定是否叠加；历史 `/uploads/:path` 链接在物理文件不存在时也会回落到该入口。
 - **缓存**：结果缓存在 `runtime/watermark/`，文件名包含配置指纹与原图修改时间；改配置或换图会自动失效。该目录需可写。
-- **跳过目录**：默认 `favicon,logo,logo-dark,avatar`，避免站点标识与头像被加水印；文章、轮播、相册等目录默认会加。`home-bg`（首页背景图）始终跳过水印，不受该项配置影响。
+- **跳过目录**：默认 `favicon,logo,logo-dark,avatar`，避免站点标识与头像被加水印；文章、轮播、相册等目录默认会加。`home-bg`（首页背景图）与 `watermark`（水印源图）始终跳过水印，不受该项配置影响。
 - **动图**：GIF 只处理首帧，输出为静态图。
 
 中文字体按以下顺序查找，命中第一个即使用：
@@ -267,7 +270,7 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `POST` | `/api/ai/write` | AI 编写（需 JWT），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `home-bg` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
-| `GET` | `/image/:path` | 公开访问图片，按水印配置实时叠加并返回；`path` 为 `<type>/<uuid>.<ext>` |
+| `GET` | `/image/:path` | 公开访问图片；页面内嵌加载直出原图，单独打开链接时按水印配置叠加返回；`path` 为 `<type>/<uuid>.<ext>` |
 | `GET` | `/uploads/:path` | 兼容历史图片链接，行为同上 |
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |
 | `PUT` | `/api/cate/:id` | 更新分类（需 JWT），字段同上 |
