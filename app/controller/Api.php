@@ -1189,16 +1189,29 @@ class Api extends BaseController
                     continue;
                 }
                 $name = trim((string) ($entry['name'] ?? ''));
-                $icon = trim((string) ($entry['icon'] ?? ''));
-                if ($name === '' || $icon === '') {
+                if ($name === '') {
                     continue;
                 }
-                $technologyList[] = ['name' => $name, 'icon' => $icon];
+                $icon = trim((string) ($entry['icon'] ?? ''));
+                $technologyList[] = ['name' => $name, 'icon' => $icon !== '' ? $icon : 'vuejs'];
             }
-            Db::name('about_section')->where('section', 'technology')->update([
+            $techData = [
                 'value' => json_encode($technologyList, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'update_time' => date('Y-m-d H:i:s'),
-            ]);
+            ];
+            // 清空业务数据后 about_section 可能没有 technology 行，update 会影响 0 行，
+            // 必须在保存时补建，否则刷新后列表又变空。
+            $techRow = Db::name('about_section')->where('section', 'technology')->find();
+            if ($techRow) {
+                Db::name('about_section')->where('section', 'technology')->update($techData);
+            } else {
+                Db::name('about_section')->insert(array_merge([
+                    'id' => $this->uuid(),
+                    'section' => 'technology',
+                    'title' => '技术栈',
+                    'sort' => 0,
+                ], $techData));
+            }
         }
         if ($technologyList === null) {
             $technologyList = (array) ($this->about()['technologyList'] ?? []);
