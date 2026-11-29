@@ -231,6 +231,19 @@ pnpm build
 | 改了代码仍是旧页面 | `dist` 未更新或浏览器缓存 | 覆盖 `public/dist`，强刷浏览器 |
 | 后台接口 401 | 令牌过期，或 `JWT_SECRET` 被改动 | 重新登录；若改过密钥，AI 密钥也需重填 |
 
+## 搜索引擎抓取（SEO）
+
+前端是 SPA，`index.html` 里只有空的 `#app`；百度等爬虫基本不执行 JS，直接抓会拿到空页面。`Index` 控制器在输出构建产物时做了服务端预渲染：
+
+- **所有页面**：用 `bs_config.web_config` 的站点标题、副标题、SEO 描述刷新静态 `<title>` / `meta description` / `meta keywords`，替换构建时写死的占位文案。
+- **文章页 `/article/<uuid>`**：从数据库读取文章，填入真实标题、SEO 描述/关键词、`canonical`、`og:*`、`Article` JSON-LD，并把 Markdown 正文转成语义化 HTML 写进 `#app`。
+- 浏览器加载后 Vue 照常挂载并接管 `#app`，用户看到的仍是完整交互页面；爬虫拿到的是同一篇文章的静态版本，不存在 cloaking。
+- 草稿、审核中、加密文章以及不存在的 ID 不预渲染，回退到普通 SPA 壳。
+
+正文渲染由 `app/common/ArticleHtml.php` 完成，支持标题、代码块、列表、引用、表格、图片与常用行内标记；全部文本转义，图片/链接只放行站内路径与 http(s) 外链。改文章或站点设置后无需重新打包，爬虫下次抓取即为最新内容。
+
+可通过 `curl -A Baiduspider http://<域名>/article/<uuid> | head -40` 查看爬虫实际拿到的 HTML。
+
 ## 上传压缩（WebP）
 
 后台所有图片上传（文章、相册、轮播、头像、Logo、水印图、首页 Hero 图等）统一在服务端转为 WebP 存储：

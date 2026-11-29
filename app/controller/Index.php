@@ -3,12 +3,18 @@
 namespace app\controller;
 
 use app\BaseController;
+use app\common\ArticleHtml;
 use think\Response;
 
 class Index extends BaseController
 {
     /**
-     * 站点首页：直接输出前端构建产物，后端不再返回 ThinkPHP 欢迎页。
+     * 站点入口：输出前端构建产物。
+     *
+     * SPA 的 index.html 是空壳，搜索引擎不执行 JS 就看不到正文。
+     * 这里用站点配置刷新静态 meta，并对文章地址在服务端填入真实的
+     * title / description / canonical / JSON-LD / 正文 HTML。
+     * 浏览器加载后 Vue 会正常接管 #app，用户与爬虫看到的内容一致。
      */
     public function index()
     {
@@ -22,7 +28,23 @@ class Index extends BaseController
             );
         }
 
-        return Response::create(file_get_contents($file), 'html');
+        $html = (string) file_get_contents($file);
+
+        try {
+            $html = ArticleHtml::applySiteMeta($html);
+
+            $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+            if (preg_match('#/article/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?$#i', $path, $match)) {
+                $page = ArticleHtml::page($match[1], $html);
+                if ($page !== null) {
+                    return Response::create($page, 'html');
+                }
+            }
+        } catch (\Throwable $e) {
+            // 数据库不可用等异常时仍返回 SPA 壳，避免首页整体 500
+        }
+
+        return Response::create($html, 'html');
     }
 
     public function hello($name = 'ThinkPHP8')
