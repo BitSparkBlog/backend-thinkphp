@@ -1660,7 +1660,7 @@ class Api extends BaseController
         if (!$row) {
             return $this->fail('记录不存在', 404);
         }
-        $view = $this->decodeJson($name, $row->toArray());
+        $view = $this->decodeJson($name, is_array($row) ? $row : $row->toArray());
         if ($name === 'admin_user') {
             $view = $this->accountView($view);
         }
@@ -1825,7 +1825,7 @@ class Api extends BaseController
     private function findArticleRow(string $id): array
     {
         $row = Db::name('article')->where('id', $id)->whereNull('delete_time')->find();
-        return $row ? $row->toArray() : [];
+        return $row ? (is_array($row) ? $row : $row->toArray()) : [];
     }
 
     private function resolveCateId(string $name): string
@@ -1954,7 +1954,7 @@ class Api extends BaseController
     private function findCate(string $id): array
     {
         $row = Db::name('cate')->where('id', $id)->whereNull('delete_time')->find();
-        return $row ? $row->toArray() : [];
+        return $row ? (is_array($row) ? $row : $row->toArray()) : [];
     }
 
     private function adminCate(array $row): array
