@@ -1405,7 +1405,12 @@ class Api extends BaseController
             @unlink($output === false ? '' : $output);
             return null;
         }
-        file_put_contents($configFile, json_encode(['__webp' => true, '__webpQuality' => 80]));
+        // 上传临时文件后缀是 .tmp，必须把真实格式显式传给 CLI 脚本
+        file_put_contents($configFile, json_encode([
+            '__webp' => true,
+            '__webpExt' => $ext,
+            '__webpQuality' => 80,
+        ]));
 
         $script = root_path() . 'scripts' . DIRECTORY_SEPARATOR . 'watermark_render.php';
         $command = escapeshellarg($bin)

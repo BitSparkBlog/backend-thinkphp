@@ -24,10 +24,13 @@ if (!is_array($config)) {
     exit(1);
 }
 
-$ext = strtolower(pathinfo($original, PATHINFO_EXTENSION));
+// WebP 转换的源常是 PHP 上传临时文件（如 phpAB12CD.tmp），后缀不可信，
+// 由调用方通过 __webpExt 显式传入真实格式；水印路径仍按原图文件名判断
 if (!empty($config['__webp'])) {
+    $ext = strtolower((string) ($config['__webpExt'] ?? 'png'));
     $bytes = WatermarkRenderer::toWebP($original, $ext, (int) ($config['__webpQuality'] ?? 80));
 } else {
+    $ext = strtolower(pathinfo($original, PATHINFO_EXTENSION));
     $font = WatermarkRenderer::resolveFont($root);
     $bytes = WatermarkRenderer::render($original, $ext, $config, $font);
 }
