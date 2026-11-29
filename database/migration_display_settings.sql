@@ -23,3 +23,12 @@ UPDATE `bs_config`
 SET `value` = JSON_QUOTE(CONCAT(JSON_UNQUOTE(`value`), 'T00:00'))
 WHERE `name` = 'site_start_date'
   AND CHAR_LENGTH(JSON_UNQUOTE(`value`)) = 10;
+
+-- 个人资料补「家的坐标」：沿用足迹地图原先的真实起点（河南南阳），不覆盖已配置的值
+UPDATE `bs_config`
+SET `value` = JSON_SET(
+  `value`,
+  '$.homeLongitude', COALESCE(JSON_EXTRACT(`value`, '$.homeLongitude'), 112.53),
+  '$.homeLatitude', COALESCE(JSON_EXTRACT(`value`, '$.homeLatitude'), 32.99)
+)
+WHERE `name` = 'profile';

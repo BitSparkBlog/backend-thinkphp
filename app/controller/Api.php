@@ -23,6 +23,7 @@ class Api extends BaseController
     private const PROFILE_KEYS = [
         'name', 'avatar', 'age', 'title', 'role', 'location', 'email', 'github',
         'phone', 'signature', 'bio', 'tags', 'mbtiType', 'mbtiTitle',
+        'homeLongitude', 'homeLatitude',
     ];
 
     private const RESOURCES = [
@@ -620,6 +621,27 @@ class Api extends BaseController
         }
 
         $current = $this->configs()['profile'] ?? [];
+
+        /* 家的坐标：足迹地图起点，经度 -180~180、纬度 -90~90；空值表示清空 */
+        foreach (['homeLongitude' => 180, 'homeLatitude' => 90] as $key => $limit) {
+            if (!array_key_exists($key, $payload)) {
+                continue;
+            }
+            $value = $payload[$key];
+            if ($value === '' || $value === null) {
+                $current[$key] = null;
+            } elseif (!is_numeric($value)) {
+                return $this->fail('家的坐标必须是数字');
+            } else {
+                $number = (float) $value;
+                if ($number < -$limit || $number > $limit) {
+                    return $this->fail('家的坐标超出范围：' . $key);
+                }
+                $current[$key] = $number;
+            }
+            $payload[$key] = $current[$key];
+        }
+
         foreach (self::PROFILE_KEYS as $key) {
             if (array_key_exists($key, $payload)) {
                 $current[$key] = $payload[$key];
