@@ -12,7 +12,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_admin_user`;
 CREATE TABLE `bs_admin_user` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `username`    VARCHAR(64)  NOT NULL COMMENT '登录账号',
   `password`    VARCHAR(255) NOT NULL COMMENT '密码哈希',
   `nickname`    VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '显示昵称',
@@ -32,7 +32,7 @@ CREATE TABLE `bs_admin_user` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_article`;
 CREATE TABLE `bs_article` (
-  `id`            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`            CHAR(36)      NOT NULL COMMENT 'UUID',
   `title`         VARCHAR(255) NOT NULL,
   `abstract`      VARCHAR(500) NOT NULL DEFAULT '' COMMENT '摘要',
   `content`       LONGTEXT     COMMENT '正文 Markdown',
@@ -58,12 +58,12 @@ CREATE TABLE `bs_article` (
 
 DROP TABLE IF EXISTS `bs_cate`;
 CREATE TABLE `bs_cate` (
-  `id`           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`           CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`         VARCHAR(64)  NOT NULL,
   `url`          VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '路由 slug',
   `icon`         VARCHAR(64)  NOT NULL DEFAULT '',
   `description`  VARCHAR(255) NOT NULL DEFAULT '',
-  `parent_id`    INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '父分类 ID，0 为顶级',
+  `parent_id`    CHAR(36)      DEFAULT NULL COMMENT '父分类 ID，NULL 为顶级',
   `sort`         INT          NOT NULL DEFAULT 0,
   `article_count` INT UNSIGNED NOT NULL DEFAULT 0,
   `create_time`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -75,7 +75,7 @@ CREATE TABLE `bs_cate` (
 
 DROP TABLE IF EXISTS `bs_tag`;
 CREATE TABLE `bs_tag` (
-  `id`           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`           CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`         VARCHAR(64)  NOT NULL,
   `color`        VARCHAR(16)  NOT NULL DEFAULT '',
   `article_count` INT UNSIGNED NOT NULL DEFAULT 0,
@@ -88,16 +88,16 @@ CREATE TABLE `bs_tag` (
 
 DROP TABLE IF EXISTS `bs_article_cate`;
 CREATE TABLE `bs_article_cate` (
-  `article_id` INT UNSIGNED NOT NULL,
-  `cate_id`    INT UNSIGNED NOT NULL,
+  `article_id` CHAR(36) NOT NULL,
+  `cate_id`    CHAR(36) NOT NULL,
   PRIMARY KEY (`article_id`, `cate_id`),
   KEY `idx_cate` (`cate_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='文章-分类关联';
 
 DROP TABLE IF EXISTS `bs_article_tag`;
 CREATE TABLE `bs_article_tag` (
-  `article_id` INT UNSIGNED NOT NULL,
-  `tag_id`     INT UNSIGNED NOT NULL,
+  `article_id` CHAR(36) NOT NULL,
+  `tag_id`     CHAR(36) NOT NULL,
   PRIMARY KEY (`article_id`, `tag_id`),
   KEY `idx_tag` (`tag_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='文章-标签关联';
@@ -107,9 +107,9 @@ CREATE TABLE `bs_article_tag` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_comment`;
 CREATE TABLE `bs_comment` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `article_id`  INT UNSIGNED NOT NULL DEFAULT 0,
-  `parent_id`   INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '父评论 ID，0 为顶层',
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
+  `article_id`  CHAR(36)      DEFAULT NULL,
+  `parent_id`   CHAR(36)      DEFAULT NULL COMMENT '父评论 ID，NULL 为顶层',
   `nickname`    VARCHAR(64)  NOT NULL DEFAULT '',
   `avatar`      VARCHAR(255) NOT NULL DEFAULT '',
   `email`       VARCHAR(128) NOT NULL DEFAULT '',
@@ -131,7 +131,7 @@ CREATE TABLE `bs_comment` (
 
 DROP TABLE IF EXISTS `bs_wall`;
 CREATE TABLE `bs_wall` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`        VARCHAR(64)  NOT NULL DEFAULT '',
   `avatar`      VARCHAR(255) NOT NULL DEFAULT '',
   `content`     VARCHAR(500) NOT NULL,
@@ -147,11 +147,11 @@ CREATE TABLE `bs_wall` (
 
 DROP TABLE IF EXISTS `bs_echo`;
 CREATE TABLE `bs_echo` (
-  `id`            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`            CHAR(36)      NOT NULL COMMENT 'UUID',
   `nickname`      VARCHAR(64)  NOT NULL DEFAULT '',
   `avatar`        VARCHAR(255) NOT NULL DEFAULT '',
   `content`       VARCHAR(500) NOT NULL,
-  `article_id`    INT UNSIGNED NOT NULL DEFAULT 0,
+  `article_id`    CHAR(36)      DEFAULT NULL,
   `article_title` VARCHAR(255) NOT NULL DEFAULT '',
   `tone`          TINYINT      NOT NULL DEFAULT 0,
   `create_time`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -166,7 +166,7 @@ CREATE TABLE `bs_echo` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_record`;
 CREATE TABLE `bs_record` (
-  `id`            INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`            CHAR(36)      NOT NULL COMMENT 'UUID',
   `content`       TEXT         NOT NULL,
   `images`        JSON         COMMENT '图片 URL 数组',
   `mood`          VARCHAR(32)  NOT NULL DEFAULT '',
@@ -182,8 +182,8 @@ CREATE TABLE `bs_record` (
 
 DROP TABLE IF EXISTS `bs_record_comment`;
 CREATE TABLE `bs_record_comment` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `record_id`   INT UNSIGNED NOT NULL,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
+  `record_id`   CHAR(36) NOT NULL,
   `nickname`    VARCHAR(64)  NOT NULL DEFAULT '',
   `avatar`      VARCHAR(255) NOT NULL DEFAULT '',
   `content`     VARCHAR(500) NOT NULL,
@@ -198,7 +198,7 @@ CREATE TABLE `bs_record_comment` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_album`;
 CREATE TABLE `bs_album` (
-  `id`           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`           CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`         VARCHAR(128) NOT NULL,
   `cover`        VARCHAR(255) NOT NULL DEFAULT '',
   `description`  VARCHAR(500) NOT NULL DEFAULT '',
@@ -212,8 +212,8 @@ CREATE TABLE `bs_album` (
 
 DROP TABLE IF EXISTS `bs_photo`;
 CREATE TABLE `bs_photo` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `album_id`    INT UNSIGNED NOT NULL,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
+  `album_id`    CHAR(36) NOT NULL,
   `url`         VARCHAR(255) NOT NULL,
   `title`       VARCHAR(128) NOT NULL DEFAULT '',
   `description` VARCHAR(500) NOT NULL DEFAULT '',
@@ -231,7 +231,7 @@ CREATE TABLE `bs_photo` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_link`;
 CREATE TABLE `bs_link` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`        VARCHAR(128) NOT NULL,
   `url`         VARCHAR(255) NOT NULL,
   `avatar`      VARCHAR(255) NOT NULL DEFAULT '',
@@ -247,7 +247,7 @@ CREATE TABLE `bs_link` (
 
 DROP TABLE IF EXISTS `bs_sponsor_tier`;
 CREATE TABLE `bs_sponsor_tier` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`        VARCHAR(64)  NOT NULL,
   `price`       VARCHAR(32)  NOT NULL DEFAULT '',
   `amount`      DECIMAL(10,2) NOT NULL DEFAULT 0.00,
@@ -265,7 +265,7 @@ CREATE TABLE `bs_sponsor_tier` (
 
 DROP TABLE IF EXISTS `bs_sponsor_record`;
 CREATE TABLE `bs_sponsor_record` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`        VARCHAR(64)  NOT NULL DEFAULT '',
   `avatar`      VARCHAR(255) NOT NULL DEFAULT '',
   `amount`      DECIMAL(10,2) NOT NULL DEFAULT 0.00,
@@ -280,7 +280,7 @@ CREATE TABLE `bs_sponsor_record` (
 
 DROP TABLE IF EXISTS `bs_brand_partner`;
 CREATE TABLE `bs_brand_partner` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`        VARCHAR(128) NOT NULL,
   `logo`        VARCHAR(255) NOT NULL DEFAULT '',
   `url`         VARCHAR(255) NOT NULL DEFAULT '',
@@ -295,7 +295,7 @@ CREATE TABLE `bs_brand_partner` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_footprint`;
 CREATE TABLE `bs_footprint` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `title`       VARCHAR(128) NOT NULL,
   `description` VARCHAR(500) NOT NULL DEFAULT '',
   `address`     VARCHAR(128) NOT NULL DEFAULT '',
@@ -312,7 +312,7 @@ CREATE TABLE `bs_footprint` (
 
 DROP TABLE IF EXISTS `bs_milestone`;
 CREATE TABLE `bs_milestone` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `title`       VARCHAR(128) NOT NULL,
   `date`        DATE         DEFAULT NULL,
   `description` VARCHAR(500) NOT NULL DEFAULT '',
@@ -329,7 +329,7 @@ CREATE TABLE `bs_milestone` (
 
 DROP TABLE IF EXISTS `bs_equipment`;
 CREATE TABLE `bs_equipment` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`        VARCHAR(128) NOT NULL,
   `description` VARCHAR(500) NOT NULL DEFAULT '',
   `price`       DECIMAL(10,2) NOT NULL DEFAULT 0.00,
@@ -345,7 +345,7 @@ CREATE TABLE `bs_equipment` (
 
 DROP TABLE IF EXISTS `bs_rss`;
 CREATE TABLE `bs_rss` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `title`       VARCHAR(255) NOT NULL,
   `link`        VARCHAR(500) NOT NULL DEFAULT '',
   `author`      VARCHAR(64)  NOT NULL DEFAULT '',
@@ -364,7 +364,7 @@ CREATE TABLE `bs_rss` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `bs_config`;
 CREATE TABLE `bs_config` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `name`        VARCHAR(64)  NOT NULL COMMENT '配置键：web_config/statis/about_me 等',
   `value`       JSON         NOT NULL COMMENT '配置值（JSON 对象或数组）',
   `update_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -374,7 +374,7 @@ CREATE TABLE `bs_config` (
 
 DROP TABLE IF EXISTS `bs_about_section`;
 CREATE TABLE `bs_about_section` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `section`     VARCHAR(64)  NOT NULL COMMENT '段落键：info_one/info_two/character/mbti/goals/technology/projects/map_markers',
   `title`       VARCHAR(128) NOT NULL DEFAULT '',
   `value`       JSON         NOT NULL COMMENT '段落内容',
@@ -386,7 +386,7 @@ CREATE TABLE `bs_about_section` (
 
 DROP TABLE IF EXISTS `bs_resume`;
 CREATE TABLE `bs_resume` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `id`          CHAR(36)      NOT NULL COMMENT 'UUID',
   `section`     VARCHAR(64)  NOT NULL COMMENT 'personal_info/advantages/skills/work/projects/education/links',
   `value`       JSON         NOT NULL,
   `sort`        INT          NOT NULL DEFAULT 0,
