@@ -2387,7 +2387,8 @@ INSERT IGNORE INTO `bs_config` (`id`, `name`, `value`, `update_time`) VALUES
   ('186aad12-4958-5cbf-a575-5718f8e5f456', 'typed_words', '["互联网从不缺乏天才, 而努力才是最终的入场券!","有些梦虽然遥不可及，但并不是不可能实现!","再渺小的星光，也有属于他的光芒!"]', '2026-11-29 12:00:00'),
   ('bc6f35ab-21a3-58cd-bbea-0a76a646d416', 'emoji_bag', '["😀","😂","🤔","🔥","✨","🎉","❤️","💯","👍","🙏"]', '2026-11-29 12:00:00'),
   ('8d3adf9e-c98c-50af-b087-a925ce01c406', 'site_start_date', '"2021-06-18"', '2026-11-29 12:00:00'),
-  ('e24fb8ae-a08f-5811-ae56-6c57b1dd7bf3', 'theme', '{"primary":"#e63946","radius":0,"shadow":false,"grid":true}', '2026-11-29 12:00:00');
+  ('e24fb8ae-a08f-5811-ae56-6c57b1dd7bf3', 'theme', '{"primary":"#e63946","radius":0,"shadow":false,"grid":true}', '2026-11-29 12:00:00'),
+  ('28a52c40-4b69-5cb7-a164-d3930e6cc2b9', 'interaction', '[{"key":"commentReview","label":"评论先审后发","type":"switch","value":true},{"key":"messageReview","label":"留言先审后发","type":"switch","value":false},{"key":"linkReview","label":"友链先审后发","type":"switch","value":true},{"key":"antiSpam","label":"垃圾内容过滤","type":"switch","value":true}]', '2026-11-29 12:00:00');
 
 INSERT IGNORE INTO `bs_about_section` (`id`, `section`, `title`, `value`, `sort`, `update_time`) VALUES
   ('22b2058a-dfdf-5e4a-af9d-70deadef9db3', 'info_one', '个人信息', '{"name":"比特君","avatar":"/images/sam.png","bg":"https://picsum.photos/seed/my-bg/1400/500","signature":"让每一比特都迸发火花","tags":["前端开发","开源爱好者","摄影","咖啡"],"social":[{"name":"GitHub","icon":"github","url":"https://github.com"},{"name":"Gitee","icon":"gitee","url":"https://gitee.com"},{"name":"CSDN","icon":"csdn","url":"https://blog.csdn.net"},{"name":"掘金","icon":"juejin","url":"https://juejin.cn"},{"name":"QQ","icon":"qq","url":"#"},{"name":"微信","icon":"weixin","url":"#"}]}', 1, '2026-11-29 12:00:00'),
