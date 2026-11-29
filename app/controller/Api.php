@@ -1327,6 +1327,66 @@ class Api extends BaseController
         ], $data));
     }
 
+    /**
+     * 后台「简历管理」真实 CRUD 落库：按区块 upsert bs_resume。
+     * 前端传入 camelCase 区块名，与 /api/admin/resume 返回的 resumeData 一致。
+     */
+    public function saveResume()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $sections = (isset($payload['sections']) && is_array($payload['sections'])) ? $payload['sections'] : $payload;
+
+        $map = [
+            'personalInfo' => 'personal_info',
+            'advantages' => 'advantages',
+            'skills' => 'skills',
+            'workExperience' => 'work',
+            'projects' => 'projects',
+            'education' => 'education',
+            'links' => 'links',
+        ];
+        $saved = [];
+        foreach ($map as $key => $dbSection) {
+            if (!array_key_exists($key, $sections)) {
+                continue;
+            }
+            $value = $sections[$key];
+            if (!is_array($value)) {
+                return $this->fail('区块 ' . $key . ' 数据格式错误');
+            }
+            // 列表类区块重排下标，避免删行后留下空洞 key；对象类区块保持结构。
+            if (in_array($dbSection, ['advantages', 'skills', 'work', 'projects'], true)) {
+                $value = array_values($value);
+            }
+            $data = [
+                'value' => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'update_time' => date('Y-m-d H:i:s'),
+            ];
+            $row = Db::name('resume')->where('section', $dbSection)->find();
+            if ($row) {
+                Db::name('resume')->where('section', $dbSection)->update($data);
+            } else {
+                Db::name('resume')->insert(array_merge([
+                    'id' => $this->uuid(),
+                    'section' => $dbSection,
+                    'sort' => 0,
+                ], $data));
+            }
+            $saved[] = $key;
+        }
+        if ($saved === []) {
+            return $this->fail('没有需要保存的区块');
+        }
+
+        return $this->ok(['saved' => $saved, 'resumeData' => $this->resume()]);
+    }
+
     public function saveProfile()
     {
         $auth = (string) $this->request->header('Authorization', '');
