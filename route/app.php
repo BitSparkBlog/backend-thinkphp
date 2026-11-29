@@ -31,8 +31,9 @@ Route::post('api/admin/account', 'api/createAccount');
 Route::put('api/admin/account/:id', 'api/updateAccount');
 Route::delete('api/admin/account/:id', 'api/deleteAccount');
 Route::get('api/admin/:section', 'api/adminSection');
-Route::get('api/:resource', 'api/resource');
-Route::get('api/:resource/:id', 'api/item');
+// 通配路由非完全匹配：两段式须排在单段式之前，否则 /api/cate/<id> 会命中列表方法
+Route::get('api/:name/:id', 'api/item');
+Route::get('api/:name', 'api/resource');
 
 Route::get('think', function () {
     return 'hello,ThinkPHP8!';

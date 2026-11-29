@@ -45,6 +45,9 @@ class Api extends BaseController
         'about_section', 'resume', 'admin_log', 'traffic_stat',
     ];
 
+    /** 通用资源接口不开放原始配置、账号与操作日志表 */
+    private const SENSITIVE_RESOURCES = ['config', 'admin_user', 'admin_log'];
+
     private const JSON_FIELDS = [
         'article' => ['config'],
         'record' => ['images'],
@@ -1645,20 +1648,27 @@ class Api extends BaseController
 
     public function resource(string $name)
     {
-        if (!in_array($name, self::RESOURCES, true)) {
-            return $this->fail('未知资源', 404);
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        if (!in_array($name, self::RESOURCES, true) || in_array($name, self::SENSITIVE_RESOURCES, true)) {
+            return $this->fail('未知资源', 400);
         }
         return $this->ok($this->rows($name));
     }
 
     public function item(string $name, string $id)
     {
-        if (!in_array($name, self::RESOURCES, true)) {
-            return $this->fail('未知资源', 404);
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        if (!in_array($name, self::RESOURCES, true) || in_array($name, self::SENSITIVE_RESOURCES, true)) {
+            return $this->fail('未知资源', 400);
         }
         $row = Db::name($name)->where('id', $id)->find();
         if (!$row) {
-            return $this->fail('记录不存在', 404);
+            // nginx 的 error_page 404 会把 JSON 响应重写成前端页面，故用 400
+            return $this->fail('记录不存在', 400);
         }
         $view = $this->decodeJson($name, is_array($row) ? $row : $row->toArray());
         if ($name === 'admin_user') {
