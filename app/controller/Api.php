@@ -1270,6 +1270,7 @@ class Api extends BaseController
             return [
                 'id' => $article['id'],
                 'title' => $article['title'],
+                'content' => $article['content'] ?? '',
                 'category' => $article['cateList'][0]['name'] ?? '',
                 'tags' => array_column($article['tagList'], 'name'),
                 'author' => $article['author'] ?? '',
