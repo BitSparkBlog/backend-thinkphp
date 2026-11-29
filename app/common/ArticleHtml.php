@@ -9,9 +9,9 @@ use think\facade\Db;
  *
  * SPA 的 index.html 只有空的 #app，搜索引擎（尤其百度）不执行 JS 时抓不到正文。
  * 这里在服务端把文章标题、SEO 元信息和正文填进同一个壳：
- * - 浏览器：Vue 挂载时接管 #app，用户看到的仍是完整交互页面；
- * - 爬虫/社交抓取：不执行 JS，直接拿到语义化正文。
- * 两边内容一致，不属于 cloaking。
+ * - 浏览器：静态正文放在 #app 内的 noscript 中，不参与渲染，Vue 挂载后直接接管；
+ * - 爬虫/社交抓取：不执行 JS，仍能解析 noscript 内的语义化正文。
+ * 两边内容一致，不属于 cloaking，也不会出现首屏静态内容闪烁。
  */
 class ArticleHtml
 {
@@ -29,7 +29,7 @@ class ArticleHtml
     }
 
     /**
-     * 首页静态预渲染：把真实站点简介、精选、最新文章与分类写进 #app。
+     * 首页静态预渲染：把真实站点简介、精选、最新文章与分类写进 #app 的 noscript。
      * 仅在根路径调用，其余 SPA 路由仍走空壳 + Vue 接管。
      */
     public static function homePage(string $shell): ?string
@@ -148,7 +148,7 @@ class ArticleHtml
             }
 
             $body .= '</main>';
-            return str_replace('<div id="app"></div>', '<div id="app">' . $body . '</div>', $html);
+            return str_replace('<div id="app"></div>', '<div id="app"><noscript>' . $body . '</noscript></div>', $html);
         } catch (\Throwable $e) {
             // 数据库异常时回退普通 SPA 壳，首页不能整体 500
             return null;
@@ -248,7 +248,7 @@ class ArticleHtml
             . '<div class="seo-article__content">' . $body . '</div>'
             . '</article>';
 
-        return str_replace('<div id="app"></div>', '<div id="app">' . $article . '</div>', $html);
+        return str_replace('<div id="app"></div>', '<div id="app"><noscript>' . $article . '</noscript></div>', $html);
     }
 
     /** Markdown 转语义化 HTML，覆盖博客正文常用语法 */
