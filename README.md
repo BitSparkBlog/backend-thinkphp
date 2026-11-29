@@ -98,7 +98,7 @@ php think run
 | `PUT` | `/api/config/site` | 保存网站设置（需 JWT），字段白名单：`title` / `subtitle` / `siteUrl` / `seoDescription` / `keywords` / `icp` / `police` / `copyright` / `github` / `powered`；站点字段写入 `web_config`（`siteUrl` 供友链页本站信息展示），`icp` / `police` 写入 `beian[0]` / `beian[1].label`，`copyright` 写 `footer`、`github` 写 `social[GitHub].url`、`powered` 写 `powered`；返回保存后的字段与完整 `webConfig`，前端同步页面 title 与 meta |
 | `PUT` | `/api/config/settings` | 保存显示 / 互动两组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`；页脚信息已合并到 `/api/config/site`；返回保存后的 groups 与 webConfig |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
-| `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon`，表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/<type>/<uuid>.<ext>" }` |
+| `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide`，表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/<type>/<uuid>.<ext>" }` |
 | `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |
 | `PUT` | `/api/cate/:id` | 更新分类（需 JWT），字段同上 |
 | `DELETE` | `/api/cate/:id` | 删除分类（需 JWT，软删除） |

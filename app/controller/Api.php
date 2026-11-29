@@ -17,6 +17,7 @@ class Api extends BaseController
         'logo' => 'logo',
         'logo-dark' => 'logo-dark',
         'favicon' => 'favicon',
+        'slide' => 'slide',
     ];
 
     private const PROFILE_KEYS = [
