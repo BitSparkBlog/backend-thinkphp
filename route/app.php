@@ -22,6 +22,11 @@ Route::put('api/cate/:id', 'api/updateCate');
 Route::delete('api/cate/:id', 'api/deleteCate');
 Route::get('api/bootstrap', 'api/bootstrap');
 Route::get('api/site/:section', 'api/siteSection');
+// 账号管理：须放在通配 admin/:section 之前，避免被当作普通 section
+Route::get('api/admin/accounts', 'api/accounts');
+Route::post('api/admin/account', 'api/createAccount');
+Route::put('api/admin/account/:id', 'api/updateAccount');
+Route::delete('api/admin/account/:id', 'api/deleteAccount');
 Route::get('api/admin/:section', 'api/adminSection');
 Route::get('api/:resource', 'api/resource');
 Route::get('api/:resource/:id', 'api/item');

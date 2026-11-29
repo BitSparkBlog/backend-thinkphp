@@ -136,6 +136,106 @@ class Api extends BaseController
         return $data === null ? $this->fail('未知的数据版块', 404) : $this->ok(['admin' => $data]);
     }
 
+    /** 后台账号列表：脱敏输出，绝不返回密码哈希 */
+    public function accounts()
+    {
+        if ($error = $this->superAdminError()) {
+            return $error;
+        }
+        return $this->ok(['accounts' => $this->accountRows()]);
+    }
+
+    /** 新建后台账号：口令使用 password_hash 落库 */
+    public function createAccount()
+    {
+        if ($error = $this->superAdminError()) {
+            return $error;
+        }
+        $payload = $this->accountPayload(true);
+        if ($payload === null) {
+            return $this->fail('请求数据格式错误或口令少于 6 位');
+        }
+        if ($this->accountByUsername($payload['username'])) {
+            return $this->fail('登录账号已存在', 409);
+        }
+
+        $id = $this->uuid();
+        $now = date('Y-m-d H:i:s');
+        Db::name('admin_user')->insert([
+            'id' => $id,
+            'username' => $payload['username'],
+            'password' => password_hash($payload['password'], PASSWORD_DEFAULT),
+            'nickname' => $payload['nickname'],
+            'avatar' => '',
+            'role' => $payload['role'],
+            'status' => $payload['status'],
+            'last_login' => null,
+            'create_time' => $now,
+            'update_time' => $now,
+            'delete_time' => null,
+        ]);
+
+        return $this->ok(['account' => $this->accountView($this->findAccountRow($id))]);
+    }
+
+    /** 编辑后台账号：口令留空表示保持原口令 */
+    public function updateAccount(string $id)
+    {
+        if ($error = $this->superAdminError()) {
+            return $error;
+        }
+        if ($this->findAccountRow($id) === []) {
+            return $this->fail('账号不存在', 404);
+        }
+        $payload = $this->accountPayload(false);
+        if ($payload === null) {
+            return $this->fail('请求数据格式错误或口令少于 6 位');
+        }
+
+        // 自我保护：不允许禁用或降级当前登录账号，避免把自己锁在后台之外
+        if ($id === $this->currentAdminId()
+            && ($payload['status'] !== 1 || $payload['role'] !== 'superadmin')) {
+            return $this->fail('不能禁用或降级当前登录账号');
+        }
+
+        $existing = $this->accountByUsername($payload['username']);
+        if ($existing && (string) $existing['id'] !== $id) {
+            return $this->fail('登录账号已存在', 409);
+        }
+
+        $data = [
+            'username' => $payload['username'],
+            'nickname' => $payload['nickname'],
+            'role' => $payload['role'],
+            'status' => $payload['status'],
+            'update_time' => date('Y-m-d H:i:s'),
+        ];
+        if ($payload['password'] !== '') {
+            $data['password'] = password_hash($payload['password'], PASSWORD_DEFAULT);
+        }
+        Db::name('admin_user')->where('id', $id)->update($data);
+
+        return $this->ok(['account' => $this->accountView($this->findAccountRow($id))]);
+    }
+
+    /** 删除后台账号：软删除，禁止删除当前登录账号 */
+    public function deleteAccount(string $id)
+    {
+        if ($error = $this->superAdminError()) {
+            return $error;
+        }
+        if ($id === $this->currentAdminId()) {
+            return $this->fail('不能删除当前登录账号');
+        }
+        if ($this->findAccountRow($id) === []) {
+            return $this->fail('账号不存在', 404);
+        }
+
+        Db::name('admin_user')->where('id', $id)->update(['delete_time' => date('Y-m-d H:i:s')]);
+
+        return $this->ok(['id' => $id]);
+    }
+
     private function buildSiteSection(string $section): ?array
     {
         $configs = $this->configs();
@@ -1282,7 +1382,107 @@ class Api extends BaseController
         if (!$row) {
             return $this->fail('记录不存在', 404);
         }
-        return $this->ok($this->decodeJson($name, $row->toArray()));
+        $view = $this->decodeJson($name, $row->toArray());
+        if ($name === 'admin_user') {
+            $view = $this->accountView($view);
+        }
+        return $this->ok($view);
+    }
+
+    /** 账号管理仅允许 superadmin；返回错误响应表示无权限 */
+    private function superAdminError()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $auth = (string) $this->request->header('Authorization', '');
+        $claims = $this->verifyToken(substr($auth, 7));
+        if (($claims['role'] ?? '') !== 'superadmin') {
+            return $this->fail('需要超级管理员权限', 403);
+        }
+        return null;
+    }
+
+    private function currentAdminId(): string
+    {
+        $auth = (string) $this->request->header('Authorization', '');
+        $claims = $this->verifyToken(substr($auth, 7));
+        return (string) ($claims['sub'] ?? '');
+    }
+
+    private function accountRows(): array
+    {
+        $list = Db::name('admin_user')
+            ->whereNull('delete_time')
+            ->order('create_time asc')
+            ->select()
+            ->toArray();
+        return array_map(fn($row) => $this->accountView($row), $list);
+    }
+
+    /** 输出给前端的账号字段：剔除 password 等敏感列 */
+    private function accountView(array $row): array
+    {
+        return [
+            'id' => (string) ($row['id'] ?? ''),
+            'username' => (string) ($row['username'] ?? ''),
+            'nickname' => (string) ($row['nickname'] ?? ''),
+            'avatar' => (string) ($row['avatar'] ?? ''),
+            'role' => (string) ($row['role'] ?? 'admin'),
+            'status' => (int) ($row['status'] ?? 0),
+            'lastLogin' => (string) ($row['last_login'] ?? ''),
+            'createTime' => (string) ($row['create_time'] ?? ''),
+        ];
+    }
+
+    private function findAccountRow(string $id): array
+    {
+        $row = Db::name('admin_user')->where('id', $id)->whereNull('delete_time')->find();
+        return $row ? $row->toArray() : [];
+    }
+
+    private function accountByUsername(string $username): ?array
+    {
+        $row = Db::name('admin_user')
+            ->where('username', $username)
+            ->whereNull('delete_time')
+            ->find();
+        return $row ? $row->toArray() : null;
+    }
+
+    /** 账号写接口入参：password 留空表示不修改（仅编辑时允许） */
+    private function accountPayload(bool $requirePassword): ?array
+    {
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return null;
+        }
+        $username = trim((string) ($payload['username'] ?? ''));
+        $nickname = trim((string) ($payload['nickname'] ?? ''));
+        $role = (string) ($payload['role'] ?? 'admin');
+        $status = $payload['status'] ?? 1;
+        $password = (string) ($payload['password'] ?? '');
+
+        if ($username === '' || strlen($username) > 64 || mb_strlen($nickname) > 64) {
+            return null;
+        }
+        if (!in_array($role, ['superadmin', 'admin', 'editor'], true)) {
+            return null;
+        }
+        if (!in_array($status, [0, 1, '0', '1'], true)) {
+            return null;
+        }
+        if (($requirePassword || $password !== '') && mb_strlen($password) < 6) {
+            return null;
+        }
+
+        return [
+            'username' => $username,
+            'nickname' => $nickname,
+            'role' => $role,
+            'status' => (int) $status,
+            'password' => $password,
+        ];
     }
 
     /** 写接口统一鉴权：返回错误响应表示未通过，null 表示通过 */
@@ -1585,7 +1785,12 @@ class Api extends BaseController
             $query->order($order);
         }
         $list = $query->select()->toArray();
-        return array_map(fn($row) => $this->decodeJson($table, $row), $list);
+        $rows = array_map(fn($row) => $this->decodeJson($table, $row), $list);
+        // 通用资源接口也必须脱敏，避免 password 哈希经 /api/admin_user 泄露
+        if ($table === 'admin_user') {
+            return array_map(fn($row) => $this->accountView($row), $rows);
+        }
+        return $rows;
     }
 
     private function decodeJson(string $table, array $row): array
