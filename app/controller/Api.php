@@ -105,6 +105,31 @@ class Api extends BaseController
         return $this->ok($data);
     }
 
+    public function login()
+    {
+        $params = $this->request->param();
+        $username = trim((string) ($params['username'] ?? ''));
+        $password = (string) ($params['password'] ?? '');
+
+        $user = Db::name('admin_user')
+            ->where('username', $username)
+            ->where('status', 1)
+            ->find();
+
+        if (!$user || !password_verify($password, $user['password'])) {
+            return $this->fail('账号或口令错误', 401);
+        }
+
+        Db::name('admin_user')->where('id', $user['id'])->update(['last_login' => date('Y-m-d H:i:s')]);
+
+        return $this->ok([
+            'username' => $user['username'],
+            'nickname' => $user['nickname'],
+            'role' => $user['role'],
+            'token' => hash('sha256', $user['id'] . $user['username'] . time()),
+        ]);
+    }
+
     public function resource(string $name)
     {
         if (!in_array($name, self::RESOURCES, true)) {
