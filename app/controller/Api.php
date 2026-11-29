@@ -439,8 +439,29 @@ class Api extends BaseController
             return $this->fail('请求数据格式错误');
         }
 
-        $current = $this->configs()['web_config'] ?? [];
+        $configs = $this->configs();
+        $current = $configs['web_config'] ?? [];
         $result = [];
+
+        // 建站时间：写入 bs_config.site_start_date（前台运行时间的唯一数据源），精确到分钟
+        $foundedAt = null;
+        if (array_key_exists('siteStartDate', $payload)) {
+            $value = str_replace(' ', 'T', trim((string) $payload['siteStartDate']));
+            if ($value === '') {
+                $foundedAt = '';
+            } else {
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+                    $value .= 'T00:00';
+                }
+                $parsed = \DateTime::createFromFormat('Y-m-d\TH:i', $value);
+                if (!$parsed || $parsed->format('Y-m-d\TH:i') !== $value) {
+                    return $this->fail('建站时间格式错误，应为 YYYY-MM-DD HH:mm');
+                }
+                $foundedAt = $value;
+            }
+        }
+        $result['siteStartDate'] = (string) ($configs['site_start_date'] ?? '');
+
         foreach (['title', 'subtitle', 'siteUrl', 'seoDescription', 'keywords'] as $key) {
             if (array_key_exists($key, $payload)) {
                 $current[$key] = trim((string) $payload[$key]);
@@ -556,6 +577,21 @@ class Api extends BaseController
         }
         if ($technologyList === null) {
             $technologyList = (array) ($this->about()['technologyList'] ?? []);
+        }
+
+        if ($foundedAt !== null) {
+            $encoded = json_encode($foundedAt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (Db::name('config')->where('name', 'site_start_date')->find()) {
+                Db::name('config')->where('name', 'site_start_date')->update(['value' => $encoded]);
+            } else {
+                Db::name('config')->insert([
+                    'id' => $this->uuid(),
+                    'name' => 'site_start_date',
+                    'value' => $encoded,
+                    'update_time' => date('Y-m-d H:i:s'),
+                ]);
+            }
+            $result['siteStartDate'] = $foundedAt;
         }
 
         Db::name('config')->where('name', 'web_config')->update([

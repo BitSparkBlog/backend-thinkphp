@@ -14,3 +14,12 @@ WHERE `name` = 'theme';
 UPDATE `bs_config`
 SET `value` = JSON_SET(`value`, '$.siteUrl', COALESCE(JSON_EXTRACT(`value`, '$.siteUrl'), 'https://bitspark.dev'))
 WHERE `name` = 'web_config';
+
+-- 建站时间升级为「日期 + 分钟」：旧库缺行时补建；已有纯日期值补 00:00，不动已保存到分钟的时间
+INSERT IGNORE INTO `bs_config` (`id`, `name`, `value`, `update_time`)
+VALUES ('8d3adf9e-c98c-50af-b087-a925ce01c406', 'site_start_date', '"2021-06-18T00:00"', NOW());
+
+UPDATE `bs_config`
+SET `value` = JSON_QUOTE(CONCAT(JSON_UNQUOTE(`value`), 'T00:00'))
+WHERE `name` = 'site_start_date'
+  AND CHAR_LENGTH(JSON_UNQUOTE(`value`)) = 10;
