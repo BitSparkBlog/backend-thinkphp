@@ -1689,7 +1689,7 @@ class Api extends BaseController
             'id' => $id,
             'name' => $payload['name'],
             'url' => $payload['slug'],
-            'icon' => '',
+            'icon' => $payload['icon'],
             'description' => $payload['desc'],
             'parent_id' => null,
             'sort' => (int) Db::name('cate')->whereNull('delete_time')->max('sort') + 1,
@@ -1724,6 +1724,7 @@ class Api extends BaseController
         Db::name('cate')->where('id', $id)->update([
             'name' => $payload['name'],
             'url' => $payload['slug'],
+            'icon' => $payload['icon'],
             'description' => $payload['desc'],
             'status' => $payload['status'],
             'update_time' => date('Y-m-d H:i:s'),
@@ -2043,10 +2044,16 @@ class Api extends BaseController
         }
         $name = trim((string) ($payload['name'] ?? ''));
         $slug = trim((string) ($payload['slug'] ?? ''));
+        $icon = trim((string) ($payload['icon'] ?? ''));
+        // 图标名会作为 CSS class 渲染，只放行字母数字与连字符：兼容 ri-xxx-line 与 react 这类短名
+        if ($icon !== '' && !preg_match('/^(ri-)?[a-z0-9]+(?:-[a-z0-9]+)*$/i', $icon)) {
+            $icon = '';
+        }
         return [
             'name' => $name,
             'slug' => $slug !== '' ? $slug : $name,
             'desc' => trim((string) ($payload['desc'] ?? '')),
+            'icon' => mb_strlen($icon) <= 64 ? $icon : '',
             'status' => ($payload['status'] ?? 'active') === 'hidden' ? 0 : 1,
         ];
     }
@@ -2072,6 +2079,7 @@ class Api extends BaseController
             'id' => (string) ($row['id'] ?? ''),
             'name' => (string) ($row['name'] ?? ''),
             'slug' => (string) ($row['url'] ?? ''),
+            'icon' => (string) ($row['icon'] ?? ''),
             'desc' => (string) ($row['description'] ?? ''),
             'count' => (int) ($row['article_count'] ?? 0),
             'status' => (int) ($row['status'] ?? 1) === 1 ? 'active' : 'hidden',
