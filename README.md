@@ -166,6 +166,15 @@ DEFAULT_LANG = zh-cn
 在站点「设置」→「伪静态」填入 Nginx 规则：
 
 ```nginx
+# 动态图片入口：必须用 ^~ 抢在宝塔默认的静态图片缓存正则之前，
+# 否则 /image/xxx.png 会被当成物理文件查找，找不到直接 404，永远进不到 PHP。
+location ^~ /image/ {
+    try_files $uri /index.php?s=$uri&$args;
+}
+location ^~ /uploads/ {
+    try_files $uri /index.php?s=$uri&$args;
+}
+
 location / {
     try_files $uri $uri/ /index.php?s=$uri&$args;
 }
@@ -173,7 +182,8 @@ location / {
 
 要点：
 
-- `$uri` 指向真实文件时（如 `/dist/assets/xxx.js`、`/uploads/avatar/xxx.jpg`），Nginx 直接返回，不进入 PHP；其余请求交给 ThinkPHP 路由。
+- `$uri` 指向真实文件时（如 `/dist/assets/xxx.js`），Nginx 直接返回，不进入 PHP；其余请求交给 ThinkPHP 路由。
+- **`/image/`、`/uploads/` 下的图片是动态入口（加水印 / 读私有原图），物理文件在 `storage/uploads/` 不在 `public/`**，必须显式用 `^~` 前缀匹配转给 PHP。宝塔默认配置里的 `location ~ .*\.(gif|jpg|png...)$` 是正则 location，优先级高于普通 `location /`，会把带图片扩展名的请求拦下来直接返回 404。
 - 本项目用 `Route::miss('index/index')` 把未匹配的 GET 请求回退到前端入口，保证 `/article/<uuid>` 等 SPA 内页直接刷新可用。
 - **务必删除站点「配置文件」里自带的 `error_page 404 /404.html;` 一行**：接口返回的 JSON 404 会被它重写成前端 HTML，前端拿不到错误说明。删后重载 Nginx。
 
@@ -217,6 +227,7 @@ pnpm build
 | 接口 500 / SQL 报错 | `.env` 数据库配置错误 | 核对 `DB_*`，生产环境 `APP_DEBUG=false` |
 | 验证码不显示、登录失败 | `runtime/` 不可写 | 递归授权 `www` 用户 |
 | 图片上传失败 | `public/uploads/` 不可写或 PHP 未装 `fileinfo` | 授权目录，安装扩展 |
+| `/image/...` 图片 404（文件已在 `storage/uploads/`） | 宝塔静态图片正则 location 抢先匹配，请求没进 PHP | 伪静态加 `location ^~ /image/` 与 `location ^~ /uploads/`，重载 Nginx |
 | 改了代码仍是旧页面 | `dist` 未更新或浏览器缓存 | 覆盖 `public/dist`，强刷浏览器 |
 | 后台接口 401 | 令牌过期，或 `JWT_SECRET` 被改动 | 重新登录；若改过密钥，AI 密钥也需重填 |
 
