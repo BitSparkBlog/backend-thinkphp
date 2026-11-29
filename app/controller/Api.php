@@ -264,6 +264,57 @@ class Api extends BaseController
         return $this->ok($current);
     }
 
+    public function uploadAvatar()
+    {
+        $auth = (string) $this->request->header('Authorization', '');
+        if (!str_starts_with($auth, 'Bearer ') || !$this->verifyToken(substr($auth, 7))) {
+            return $this->fail('令牌无效或已过期', 401);
+        }
+
+        $file = $this->request->file('file');
+        if (!$file || is_array($file) || !$file->isValid()) {
+            return $this->fail('请选择要上传的图片');
+        }
+
+        if ($file->getSize() > 2 * 1024 * 1024) {
+            return $this->fail('图片不能超过 2MB');
+        }
+
+        $ext = strtolower($file->getOriginalExtension());
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
+            return $this->fail('仅支持 JPG / PNG / WebP / GIF 图片');
+        }
+
+        $image = @getimagesize($file->getPathname());
+        $mimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        if (!$image || !in_array($image['mime'] ?? '', $mimes, true)) {
+            return $this->fail('文件内容不是有效图片');
+        }
+
+        // 文件名用 UUID v4，不使用用户原始文件名，避免路径穿越与重名覆盖
+        $name = sprintf(
+            '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+            random_int(0, 0xffff), random_int(0, 0xffff),
+            random_int(0, 0xffff),
+            random_int(0, 0x0fff) | 0x4000,
+            random_int(0, 0x3fff) | 0x8000,
+            random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
+        ) . '.' . $ext;
+
+        $dir = root_path() . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'avatar';
+        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+            return $this->fail('上传目录创建失败');
+        }
+
+        try {
+            $file->move($dir, $name);
+        } catch (\Throwable $e) {
+            return $this->fail('图片保存失败');
+        }
+
+        return $this->ok(['url' => '/uploads/avatar/' . $name]);
+    }
+
     public function resource(string $name)
     {
         if (!in_array($name, self::RESOURCES, true)) {
