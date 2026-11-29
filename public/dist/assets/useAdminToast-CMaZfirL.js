@@ -1,1 +1,0 @@
-import{aT as i,i as o}from"./index-B3lMEadw.js";const a=o(""),e=o(!1);let s;function l(){function t(n){a.value=n,e.value=!0,s&&window.clearTimeout(s),s=window.setTimeout(()=>{e.value=!1},2400)}return{message:i(a),visible:i(e),show:t}}export{l as u};
