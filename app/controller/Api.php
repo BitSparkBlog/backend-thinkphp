@@ -1399,7 +1399,7 @@ class Api extends BaseController
         }
 
         $config = $this->watermarkConfig();
-        // 首页背景图是整屏铺底、watermark 目录是水印源图，两者强制不加水印
+        // 首页 Hero 背景图（slide__bg）与水印源图始终跳过水印
         $needWatermark = $config['enabled']
             && $dir !== 'home-bg'
             && $dir !== 'watermark'
