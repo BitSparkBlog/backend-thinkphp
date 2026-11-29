@@ -1328,6 +1328,101 @@ class Api extends BaseController
     }
 
     /**
+     * 后台通用资源整表同步：把表格当前行按 id 同步到数据库。
+     * 保留 id 以便子表引用（如 photo.album_id），库中存在则更新，缺失则插入，
+     * 提交中不存在的行做软删除。字段按白名单映射，杜绝任意字段写入。
+     */
+    public function syncResource(string $resource)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $map = self::syncFieldMap();
+        if (!isset($map[$resource])) {
+            return $this->fail('未知资源', 400);
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload) || !isset($payload['rows']) || !is_array($payload['rows'])) {
+            return $this->fail('请求数据格式错误');
+        }
+        $rows = $payload['rows'];
+
+        $fields = $map[$resource];
+        $jsonFields = self::JSON_FIELDS[$resource] ?? [];
+        $now = date('Y-m-d H:i:s');
+        $keepIds = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $id = trim((string) ($row['id'] ?? ''));
+            $id = ($id === '' || !preg_match('/^[0-9a-f-]{8,}$/i', $id)) ? $this->uuid() : $id;
+            $data = [];
+            foreach ($fields as $camel => $column) {
+                if (!array_key_exists($camel, $row)) {
+                    continue;
+                }
+                $value = $row[$camel];
+                if (in_array($column, $jsonFields, true)) {
+                    $value = is_array($value) ? $value : (is_string($value) && $value !== '' ? json_decode($value, true) : []);
+                    $data[$column] = json_encode(is_array($value) ? array_values($value) : [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                } elseif (in_array($column, ['price', 'amount', 'longitude', 'latitude'], true)) {
+                    $data[$column] = (float) $value;
+                } elseif (in_array($column, ['article_count', 'like_count', 'comment_count', 'photo_count', 'sort', 'color', 'tone'], true)) {
+                    $data[$column] = (int) $value;
+                } elseif (in_array($column, ['date', 'time', 'buy_time', 'create_time'], true) && (string) $value === '') {
+                    // 空日期不写入，保留原值或让数据库用默认值
+                    continue;
+                } else {
+                    $data[$column] = is_scalar($value) ? trim((string) $value) : '';
+                }
+            }
+            $exists = Db::name($resource)->where('id', $id)->find();
+            if ($exists) {
+                if ($data !== []) {
+                    Db::name($resource)->where('id', $id)->update($data);
+                }
+            } else {
+                $data['id'] = $id;
+                if (!isset($data['create_time'])) {
+                    $data['create_time'] = $now;
+                }
+                Db::name($resource)->insert($data);
+            }
+            $keepIds[] = $id;
+        }
+
+        $deleteQuery = Db::name($resource);
+        if ($keepIds !== []) {
+            $deleteQuery->whereNotIn('id', $keepIds);
+        }
+        $deleteQuery->update(['delete_time' => $now]);
+
+        return $this->ok(['saved' => count($keepIds), 'resource' => $resource]);
+    }
+
+    /** 通用同步字段白名单：camelCase 前端字段 => snake_case 数据库列 */
+    private static function syncFieldMap(): array
+    {
+        return [
+            'album' => ['name' => 'name', 'desc' => 'description', 'cover' => 'cover', 'photos' => 'photo_count', 'sort' => 'sort'],
+            'link' => ['name' => 'name', 'url' => 'url', 'desc' => 'description', 'status' => 'status', 'sort' => 'sort'],
+            'tag' => ['name' => 'name', 'color' => 'color'],
+            'comment' => ['status' => 'status'],
+            'wall' => ['name' => 'name', 'content' => 'content', 'address' => 'address', 'status' => 'status'],
+            'echo' => ['nickname' => 'nickname', 'content' => 'content', 'articleTitle' => 'article_title', 'tone' => 'tone'],
+            'equipment' => ['name' => 'name', 'category' => 'category', 'price' => 'price', 'buyTime' => 'buy_time', 'description' => 'description', 'cover' => 'cover', 'color' => 'color', 'sort' => 'sort'],
+            'rss' => ['title' => 'title', 'source' => 'source', 'author' => 'author', 'link' => 'link', 'createTime' => 'create_time', 'description' => 'description'],
+            'footprint' => ['title' => 'title', 'address' => 'address', 'longitude' => 'longitude', 'latitude' => 'latitude', 'createTime' => 'create_time', 'description' => 'description', 'cover' => 'cover', 'images' => 'images'],
+            'milestone' => ['title' => 'title', 'tag' => 'tag', 'date' => 'date', 'description' => 'description', 'icon' => 'icon', 'color' => 'color', 'sort' => 'sort', 'images' => 'images'],
+            'record' => ['content' => 'content', 'mood' => 'mood', 'location' => 'location', 'likeCount' => 'like_count', 'createTime' => 'create_time', 'images' => 'images'],
+            'sponsor_tier' => ['name' => 'name', 'price' => 'price', 'amount' => 'amount', 'color' => 'color', 'icon' => 'icon', 'desc' => 'desc', 'rights' => 'rights', 'hot' => 'is_hot', 'sort' => 'sort'],
+            'sponsor_record' => ['name' => 'name', 'tier' => 'tier', 'amount' => 'amount', 'time' => 'time', 'message' => 'message'],
+            'brand_partner' => ['name' => 'name', 'logo' => 'logo', 'url' => 'url', 'sort' => 'sort'],
+        ];
+    }
+
+    /**
      * 后台「轮播图管理」真实 CRUD 落库：整表 upsert bs_config.swiper。
      * 轮播是配置型 JSON 数组，没有独立表，因此按整数组覆盖写入。
      */
@@ -2804,7 +2899,7 @@ class Api extends BaseController
             'name' => $wall['name'],
             'content' => $wall['content'],
             'date' => $wall['createTime'],
-            'status' => 'approved',
+            'status' => $wall['status'] ?? 'approved',
         ], $this->simple('wall'));
     }
 
@@ -2828,8 +2923,8 @@ class Api extends BaseController
             'name' => $link['name'],
             'url' => $link['url'],
             'desc' => $link['description'],
-            'status' => $link['status'] ? 'approved' : 'pending',
-            'date' => substr($link['createTime'], 0, 10),
+            'status' => in_array($link['status'] ?? '', ['approved', 'pending', 'spam'], true) ? $link['status'] : 'approved',
+            'date' => substr((string) $link['createTime'], 0, 10),
         ], $this->simple('link'));
     }
 
