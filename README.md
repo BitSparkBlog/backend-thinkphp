@@ -65,6 +65,8 @@ mysql -u root -p bitspark < database/schema.sql
 mysql -u root -p bitspark < database/seed.sql
 ```
 
+已按旧版结构建库的项目，执行 `database/migration_cate_status.sql` 补上分类显示状态字段即可。
+
 ### 4. 启动服务
 
 ```bash
@@ -91,6 +93,9 @@ php think run
 | `GET` | `/api/me` | 校验 `Authorization: Bearer <token>`，返回当前令牌信息 |
 | `PUT` | `/api/config/profile` | 保存统一个人资料（需 JWT），字段白名单：姓名、头像、年龄、职位、角色、所在地、邮箱、GitHub、电话、签名、简介、标签、MBTI |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB，返回 `{ url: "/uploads/avatar/<uuid>.<ext>" }` |
+| `POST` | `/api/cate` | 新建分类（需 JWT），字段 `name / slug / desc / status` |
+| `PUT` | `/api/cate/:id` | 更新分类（需 JWT），字段同上 |
+| `DELETE` | `/api/cate/:id` | 删除分类（需 JWT，软删除） |
 | `GET` | `/api/:resource` | 读取单张业务表 |
 | `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
 
@@ -132,8 +137,8 @@ UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数�
 
 ## 当前限制
 
-- 后台页面的增删改仍在前端本地进行，尚未提供写接口。
-- 接口仅提供读取与登录认证，未实现 token 鉴权中间件。
+- 分类管理、个人资料与头像上传已提供写接口；文章、标签、相册、友链等后台模块的增删改仍在前端本地进行。
+- 写接口在控制器内校验 JWT，未使用全局鉴权中间件。
 
 ## 许可
 

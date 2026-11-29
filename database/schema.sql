@@ -66,6 +66,7 @@ CREATE TABLE `bs_cate` (
   `parent_id`    CHAR(36)      DEFAULT NULL COMMENT '父分类 ID，NULL 为顶级',
   `sort`         INT          NOT NULL DEFAULT 0,
   `article_count` INT UNSIGNED NOT NULL DEFAULT 0,
+  `status`       TINYINT      NOT NULL DEFAULT 1 COMMENT '1 启用 0 隐藏',
   `create_time`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `delete_time`  DATETIME     DEFAULT NULL,

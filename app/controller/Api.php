@@ -292,14 +292,7 @@ class Api extends BaseController
         }
 
         // 文件名用 UUID v4，不使用用户原始文件名，避免路径穿越与重名覆盖
-        $name = sprintf(
-            '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
-            random_int(0, 0xffff), random_int(0, 0xffff),
-            random_int(0, 0xffff),
-            random_int(0, 0x0fff) | 0x4000,
-            random_int(0, 0x3fff) | 0x8000,
-            random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
-        ) . '.' . $ext;
+        $name = $this->uuid() . '.' . $ext;
 
         $dir = root_path() . 'public' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'avatar';
         if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
@@ -313,6 +306,84 @@ class Api extends BaseController
         }
 
         return $this->ok(['url' => '/uploads/avatar/' . $name]);
+    }
+
+    public function createCate()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = $this->catePayload();
+        if ($payload === null) {
+            return $this->fail('请求数据格式错误');
+        }
+        if ($payload['name'] === '') {
+            return $this->fail('分类名称不能为空');
+        }
+        if ($this->cateNameTaken($payload['name'])) {
+            return $this->fail('分类名称已存在');
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $id = $this->uuid();
+        Db::name('cate')->insert([
+            'id' => $id,
+            'name' => $payload['name'],
+            'url' => $payload['slug'],
+            'icon' => '',
+            'description' => $payload['desc'],
+            'parent_id' => null,
+            'sort' => (int) Db::name('cate')->whereNull('delete_time')->max('sort') + 1,
+            'article_count' => 0,
+            'status' => $payload['status'],
+            'create_time' => $now,
+            'update_time' => $now,
+        ]);
+
+        return $this->ok($this->adminCate($this->findCate($id)));
+    }
+
+    public function updateCate(string $id)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        if (!$this->findCate($id)) {
+            return $this->fail('分类不存在', 404);
+        }
+        $payload = $this->catePayload();
+        if ($payload === null) {
+            return $this->fail('请求数据格式错误');
+        }
+        if ($payload['name'] === '') {
+            return $this->fail('分类名称不能为空');
+        }
+        if ($this->cateNameTaken($payload['name'], $id)) {
+            return $this->fail('分类名称已存在');
+        }
+
+        Db::name('cate')->where('id', $id)->update([
+            'name' => $payload['name'],
+            'url' => $payload['slug'],
+            'description' => $payload['desc'],
+            'status' => $payload['status'],
+            'update_time' => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->ok($this->adminCate($this->findCate($id)));
+    }
+
+    public function deleteCate(string $id)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        if (!$this->findCate($id)) {
+            return $this->fail('分类不存在', 404);
+        }
+        Db::name('cate')->where('id', $id)->update(['delete_time' => date('Y-m-d H:i:s')]);
+
+        return $this->ok(['id' => $id]);
     }
 
     public function resource(string $name)
@@ -333,6 +404,74 @@ class Api extends BaseController
             return $this->fail('记录不存在', 404);
         }
         return $this->ok($this->decodeJson($name, $row->toArray()));
+    }
+
+    /** 写接口统一鉴权：返回错误响应表示未通过，null 表示通过 */
+    private function authError()
+    {
+        $auth = (string) $this->request->header('Authorization', '');
+        if (!str_starts_with($auth, 'Bearer ')) {
+            return $this->fail('缺少访问令牌', 401);
+        }
+        if (!$this->verifyToken(substr($auth, 7))) {
+            return $this->fail('令牌无效或已过期', 401);
+        }
+        return null;
+    }
+
+    private function catePayload(): ?array
+    {
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return null;
+        }
+        $name = trim((string) ($payload['name'] ?? ''));
+        $slug = trim((string) ($payload['slug'] ?? ''));
+        return [
+            'name' => $name,
+            'slug' => $slug !== '' ? $slug : $name,
+            'desc' => trim((string) ($payload['desc'] ?? '')),
+            'status' => ($payload['status'] ?? 'active') === 'hidden' ? 0 : 1,
+        ];
+    }
+
+    private function cateNameTaken(string $name, string $exceptId = ''): bool
+    {
+        $query = Db::name('cate')->where('name', $name)->whereNull('delete_time');
+        if ($exceptId !== '') {
+            $query->where('id', '<>', $exceptId);
+        }
+        return $query->find() !== null;
+    }
+
+    private function findCate(string $id): array
+    {
+        $row = Db::name('cate')->where('id', $id)->whereNull('delete_time')->find();
+        return $row ? $row->toArray() : [];
+    }
+
+    private function adminCate(array $row): array
+    {
+        return [
+            'id' => (string) ($row['id'] ?? ''),
+            'name' => (string) ($row['name'] ?? ''),
+            'slug' => (string) ($row['url'] ?? ''),
+            'desc' => (string) ($row['description'] ?? ''),
+            'count' => (int) ($row['article_count'] ?? 0),
+            'status' => (int) ($row['status'] ?? 1) === 1 ? 'active' : 'hidden',
+        ];
+    }
+
+    private function uuid(): string
+    {
+        return sprintf(
+            '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+            random_int(0, 0xffff), random_int(0, 0xffff),
+            random_int(0, 0xffff),
+            random_int(0, 0x0fff) | 0x4000,
+            random_int(0, 0x3fff) | 0x8000,
+            random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
+        );
     }
 
     private function issueToken(array $user): string
@@ -685,14 +824,7 @@ class Api extends BaseController
             'status' => 'approved',
         ], $this->simple('wall'));
 
-        $adminCategories = array_map(fn($cate) => [
-            'id' => $cate['id'],
-            'name' => $cate['name'],
-            'slug' => $cate['url'],
-            'desc' => $cate['description'],
-            'count' => $cate['articleCount'],
-            'status' => 'active',
-        ], array_map(fn($row) => $this->mapCate($row), $cateRows));
+        $adminCategories = array_map(fn($row) => $this->adminCate($row), $cateRows);
 
         $adminTags = array_map(fn($tag) => [
             'id' => $tag['id'],
