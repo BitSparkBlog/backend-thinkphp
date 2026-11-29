@@ -89,6 +89,7 @@ php think run
 | `GET` | `/api/captcha` | 生成图片验证码，返回 `{ id, image }`，`image` 为 SVG data URI |
 | `POST` | `/api/login` | 管理员登录，需携带验证码，返回 JWT |
 | `GET` | `/api/me` | 校验 `Authorization: Bearer <token>`，返回当前令牌信息 |
+| `PUT` | `/api/config/profile` | 保存统一个人资料（需 JWT），字段白名单：姓名、头像、年龄、职位、角色、所在地、邮箱、GitHub、电话、签名、简介、标签、MBTI |
 | `GET` | `/api/:resource` | 读取单张业务表 |
 | `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
 

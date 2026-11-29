@@ -11,6 +11,11 @@ class Api extends BaseController
 {
     private const JWT_TTL = 604800;
 
+    private const PROFILE_KEYS = [
+        'name', 'avatar', 'age', 'title', 'role', 'location', 'email', 'github',
+        'phone', 'signature', 'bio', 'tags', 'mbtiType', 'mbtiTitle',
+    ];
+
     private const RESOURCES = [
         'admin_user', 'article', 'cate', 'tag', 'comment', 'wall', 'echo', 'record',
         'record_comment', 'album', 'photo', 'link', 'sponsor_tier', 'sponsor_record',
@@ -67,9 +72,42 @@ class Api extends BaseController
         $albumList = $this->albums();
         $about = $this->about();
         $resumeData = $this->resume();
+        $profile = $configs['profile'] ?? [];
+
+        // 统一个人资料：profile 是唯一数据源，同步覆盖各展示位
+        $webConfig = $configs['web_config'] ?? [];
+        foreach (['name', 'avatar', 'role', 'location', 'email', 'bio'] as $key) {
+            if (isset($profile[$key])) {
+                $webConfig[$key] = $profile[$key];
+            }
+        }
+        if (isset($profile['signature'])) {
+            $webConfig['subtitle'] = $profile['signature'];
+        }
+        if (isset($profile['name']) && isset($about['infoOne'])) {
+            $about['infoOne']['name'] = $profile['name'];
+            $about['infoOne']['avatar'] = $profile['avatar'] ?? ($about['infoOne']['avatar'] ?? '');
+            $about['infoOne']['signature'] = $profile['signature'] ?? ($about['infoOne']['signature'] ?? '');
+            $about['infoOne']['tags'] = $profile['tags'] ?? ($about['infoOne']['tags'] ?? []);
+        }
+        if (isset($profile['mbtiType']) && isset($about['mbti'])) {
+            $about['mbti']['type'] = $profile['mbtiType'];
+            $about['mbti']['title'] = $profile['mbtiTitle'] ?? ($about['mbti']['title'] ?? '');
+        }
+        if (isset($profile['title']) && isset($resumeData['personalInfo'])) {
+            $resumeData['personalInfo']['title'] = $profile['title'];
+            $resumeData['personalInfo']['name'] = $profile['name'] ?? ($resumeData['personalInfo']['name'] ?? '');
+            $resumeData['personalInfo']['age'] = $profile['age'] ?? ($resumeData['personalInfo']['age'] ?? '');
+            $resumeData['personalInfo']['location'] = $profile['location'] ?? ($resumeData['personalInfo']['location'] ?? '');
+            $resumeData['personalInfo']['avatar'] = $profile['avatar'] ?? ($resumeData['personalInfo']['avatar'] ?? '');
+            $resumeData['personalInfo']['contact']['email'] = $profile['email'] ?? ($resumeData['personalInfo']['contact']['email'] ?? '');
+            $resumeData['personalInfo']['contact']['github'] = $profile['github'] ?? ($resumeData['personalInfo']['contact']['github'] ?? '');
+            $resumeData['personalInfo']['contact']['phone'] = $profile['phone'] ?? ($resumeData['personalInfo']['contact']['phone'] ?? '');
+        }
 
         $data = [
-            'webConfig' => $configs['web_config'] ?? [],
+            'profile' => $profile,
+            'webConfig' => $webConfig,
             'statis' => $configs['statis'] ?? [],
             'siteStartDate' => $configs['site_start_date'] ?? '',
             'typedWords' => $configs['typed_words'] ?? [],
@@ -195,6 +233,35 @@ class Api extends BaseController
             'role' => $claims['role'] ?? '',
             'exp' => $claims['exp'] ?? 0,
         ]);
+    }
+
+    public function saveProfile()
+    {
+        $auth = (string) $this->request->header('Authorization', '');
+        if (!str_starts_with($auth, 'Bearer ')) {
+            return $this->fail('缺少访问令牌', 401);
+        }
+        if (!$this->verifyToken(substr($auth, 7))) {
+            return $this->fail('令牌无效或已过期', 401);
+        }
+
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $current = $this->configs()['profile'] ?? [];
+        foreach (self::PROFILE_KEYS as $key) {
+            if (array_key_exists($key, $payload)) {
+                $current[$key] = $payload[$key];
+            }
+        }
+
+        Db::name('config')->where('name', 'profile')->update([
+            'value' => json_encode($current, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+
+        return $this->ok($current);
     }
 
     public function resource(string $name)
