@@ -215,7 +215,7 @@ pnpm build
 2. `https://域名/api/site/base` 返回 `{"code":0,"message":"ok",...}` JSON，不是 HTML。
 3. `https://域名/article/<任意UUID>` 直接刷新仍返回前端页面。
 4. 访问后台 `/superadmin`，用 `admin / admin123` 登录后立即修改口令；再到「系统设置 → AI 编写」填写密钥。
-5. 上传一张头像，确认 `public/uploads/avatar/` 下生成文件。
+5. 上传一张 JPG / PNG 头像，确认 `storage/uploads/avatar/` 下生成 `.webp` 文件（GIF 保持 `.gif`）。
 
 ### 9. 常见故障
 
@@ -226,10 +226,21 @@ pnpm build
 | `/api/*` 返回 404 HTML 而非 JSON | 伪静态未命中，或被 `error_page 404` 拦截 | 检查 `try_files`，删除配置中的 `error_page 404` 行 |
 | 接口 500 / SQL 报错 | `.env` 数据库配置错误 | 核对 `DB_*`，生产环境 `APP_DEBUG=false` |
 | 验证码不显示、登录失败 | `runtime/` 不可写 | 递归授权 `www` 用户 |
-| 图片上传失败 | `public/uploads/` 不可写或 PHP 未装 `fileinfo` | 授权目录，安装扩展 |
+| 图片上传失败 | `storage/uploads/` 不可写或 PHP 未装 `fileinfo` | 授权目录，安装扩展 |
 | `/image/...` 图片 404（文件已在 `storage/uploads/`） | 宝塔静态图片正则 location 抢先匹配，请求没进 PHP | 伪静态加 `location ^~ /image/` 与 `location ^~ /uploads/`，重载 Nginx |
 | 改了代码仍是旧页面 | `dist` 未更新或浏览器缓存 | 覆盖 `public/dist`，强刷浏览器 |
 | 后台接口 401 | 令牌过期，或 `JWT_SECRET` 被改动 | 重新登录；若改过密钥，AI 密钥也需重填 |
+
+## 上传压缩（WebP）
+
+后台所有图片上传（文章、相册、轮播、头像、Logo、水印图、首页 Hero 图等）统一在服务端转为 WebP 存储：
+
+- JPG / PNG 重编码为 **WebP（质量 80）**，保留 PNG 透明通道；接口返回的 URL 后缀相应变为 `.webp`。
+- 已是 WebP 的文件直接保存；GIF 保持原格式以保留动画。
+- 转换后的文件写入 `storage/uploads/<类型>/<UUID>.webp`，仍在 Web 根目录之外，直开链接加水印的机制不变。
+- Web 端 PHP 有 GD 时进程内转换；无 GD 时自动改用同机 PHP CLI（需支持 `imagewebp`），解释器路径缓存在 `runtime/webp_php_bin.txt`。两者都不可用则回退保存原格式，上传不会失败。
+- 历史 JPG / PNG 图片不受影响，仍可通过原 `/image/...` 地址访问。
+- 需 PHP GD 启用 WebP 支持（宝塔默认开启），检查命令：`php -r 'var_dump(function_exists("imagewebp"));'`。
 
 ## 图片水印
 
@@ -239,7 +250,7 @@ pnpm build
 
 实现要点：
 
-- **原图私有**：上传接口把原图写入 `storage/uploads/<类型>/<UUID>.<扩展名>`，该目录在 Web 根目录之外，无法直接下载。
+- **图片私有**：上传接口把文件写入 `storage/uploads/<类型>/<UUID>.<扩展名>`（JPG / PNG 已转存为 WebP），该目录在 Web 根目录之外，无法直接下载。
 - **图片水印**：水印图上传到 `watermark` 目录（建议 PNG 透明背景），按 `imageWidth` 等比缩放，`opacity` 控制整体透明度，并复用平铺/单处与位置配置。
 - **链接加水印**：接口返回 `/image/<类型>/<文件名>`，访问时由 `GET /image/:path` 按请求用途决定是否叠加；历史 `/uploads/:path` 链接在物理文件不存在时也会回落到该入口。
 - **缓存**：结果缓存在 `runtime/watermark/`，文件名包含配置指纹与原图修改时间；改配置或换图会自动失效。该目录需可写。
