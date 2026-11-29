@@ -396,7 +396,7 @@ class Api extends BaseController
                     if ($itemKey === 'dark' || $itemKey === 'fullImage' || $itemKey === 'themeTransition') {
                         $theme[$itemKey === 'themeTransition' ? 'transition' : $itemKey] = (bool) $value;
                     } elseif ($itemKey === 'pageSize') {
-                        $theme['pageSize'] = max(1, (int) $value);
+                        $theme['pageSize'] = max(1, min(20, (int) $value));
                     }
                 }
             } elseif ($key === 'interaction') {
@@ -1371,7 +1371,7 @@ class Api extends BaseController
                     ['key' => 'dark', 'label' => '默认深色主题', 'type' => 'switch', 'value' => (bool) ($theme['dark'] ?? false)],
                     ['key' => 'themeTransition', 'label' => '主题切换过渡', 'type' => 'switch', 'value' => (bool) ($theme['transition'] ?? true)],
                     ['key' => 'fullImage', 'label' => '首页轮播全屏', 'type' => 'switch', 'value' => (bool) ($theme['fullImage'] ?? false)],
-                    ['key' => 'pageSize', 'label' => '每页文章数', 'type' => 'number', 'value' => (int) ($theme['pageSize'] ?? 0)],
+                    ['key' => 'pageSize', 'label' => '首页文章数', 'type' => 'number', 'value' => (int) ($theme['pageSize'] ?? 5), 'hint' => '首页「最新文章」展示条数；移动端固定 5 条，范围 1–20'],
                 ],
             ],
             [
