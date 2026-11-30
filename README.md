@@ -354,7 +354,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 
 - `GET /api/admin/baidu` 返回 `baiduSettings`（仅 `configured` / `siteUrl` / `updatedAt`）与 `baiduArticles`。
 - Token 用 `JWT_SECRET` 派生的独立密钥加密，接口不回传明文；站点地址取 `web_config.siteUrl`，未配置时不能推送。
-- 推送链接为 `<siteUrl>/article/<文章 UUID>`；仅 `status=published` 文章可推送，单次最多 50 篇。
+- 百度普通收录接口的 `site` 参数只传域名：推送时会自动去掉协议与路径，例如 `https://www.example.com/blog` → `www.example.com`。
+- 推送链接为 `<siteUrl>/article/<文章 UUID>`；仅 `status=published` 文章可推送，单次最多 50 篇。百度返回 4xx/5xx 时会展示响应体中的具体错误（如 `site error`、`token is not valid`）。
 - 成功记录按文章 ID 存于 `bs_config.baidu_push`，不会新增数据表；已推送文章默认跳过，后台「重新推送」传 `force=true`。
 - 返回逐篇结果 `results` 与刷新后的 `articles`，前端据此显示「已推送」状态。
 

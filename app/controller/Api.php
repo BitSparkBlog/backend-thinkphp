@@ -824,8 +824,12 @@ class Api extends BaseController
         $articleMap = array_column($this->baiduArticles($configs), null, 'id');
         $pushRecords = is_array($configs['baidu_push'] ?? null) ? $configs['baidu_push'] : [];
         $force = ($payload['force'] ?? false) === true;
+        $site = $this->baiduPushSite($settings['siteUrl']);
+        if ($site === '') {
+            return $this->fail('系统设置中的站点地址无法解析出域名', 503);
+        }
         $endpoint = 'http://data.zz.baidu.com/urls?site='
-            . rawurlencode($settings['siteUrl']) . '&token=' . rawurlencode($token);
+            . rawurlencode($site) . '&token=' . rawurlencode($token);
         $results = [];
         $success = 0;
         $failed = 0;
@@ -1286,6 +1290,23 @@ class Api extends BaseController
         return [(string) $raw, ''];
     }
 
+    /** 百度普通收录的 site 参数只接受域名，不带协议与路径 */
+    private function baiduPushSite(string $siteUrl): string
+    {
+        $value = trim($siteUrl);
+        if ($value === '') {
+            return '';
+        }
+        $host = parse_url($value, PHP_URL_HOST);
+        if (is_string($host) && $host !== '') {
+            return strtolower($host);
+        }
+        // 兼容后台只填 www.example.com 这类不带协议的写法
+        $value = (string) preg_replace('#^[a-z][a-z0-9+.-]*://#i', '', $value);
+        $value = preg_split('/[?#\/]/', $value, 2)[0] ?? '';
+        return strtolower(trim($value));
+    }
+
     /** 百度推送接口只接收纯文本 URL，每行一条 */
     private function httpPostText(string $url, string $body): array
     {
@@ -1307,7 +1328,7 @@ class Api extends BaseController
                 return ['', $error !== '' ? mb_substr($error, 0, 160) : '无法连接百度推送服务'];
             }
             if ($status >= 400) {
-                return ['', '百度推送接口返回 HTTP ' . $status];
+                return ['', $this->baiduHttpError($status, (string) $raw)];
             }
             return [(string) $raw, ''];
         }
@@ -1325,7 +1346,39 @@ class Api extends BaseController
         if ($raw === false) {
             return ['', '无法连接百度推送服务'];
         }
+        $status = 0;
+        if (isset($http_response_header) && is_array($http_response_header)) {
+            $first = (string) ($http_response_header[0] ?? '');
+            if (preg_match('/\s(\d{3})\s/', $first, $matches) === 1) {
+                $status = (int) $matches[1];
+            }
+        }
+        if ($status >= 400) {
+            return ['', $this->baiduHttpError($status, (string) $raw)];
+        }
         return [(string) $raw, ''];
+    }
+
+    /** 百度 4xx/5xx 的响应体含具体错误，展示出来便于定位 site / token / 配额问题 */
+    private function baiduHttpError(int $status, string $raw): string
+    {
+        $decoded = json_decode(trim($raw), true);
+        $message = '';
+        if (is_array($decoded)) {
+            $message = trim((string) ($decoded['message'] ?? ''));
+            if ($message === '' && isset($decoded['error'])) {
+                $error = $decoded['error'];
+                $message = is_array($error)
+                    ? trim((string) ($error['message'] ?? ''))
+                    : trim((string) $error);
+            }
+        } elseif (trim($raw) !== '') {
+            $message = trim((string) (preg_replace('/\s+/', ' ', strip_tags($raw)) ?? ''));
+        }
+        if ($message === '') {
+            return '百度推送接口返回 HTTP ' . $status;
+        }
+        return '百度推送失败（HTTP ' . $status . '）：' . mb_substr($message, 0, 160);
     }
 
     public function saveSettings()
