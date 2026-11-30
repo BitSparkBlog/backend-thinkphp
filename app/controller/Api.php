@@ -550,6 +550,8 @@ class Api extends BaseController
      */
     public function aiWriteStream()
     {
+        // 流式生成可能持续数分钟，解除 PHP 脚本时限，避免 max_execution_time 杀进程导致 502
+        @set_time_limit(0);
         if ($error = $this->authError()) {
             return $error;
         }
@@ -663,6 +665,7 @@ class Api extends BaseController
         $upstreamError = '';
         $emitted = false;
         $clientGone = false;
+        $lastBeat = microtime(true);
 
         $ch = curl_init($url);
         curl_setopt_array($ch, [
@@ -675,6 +678,20 @@ class Api extends BaseController
             ],
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 180,
+            // 等待上游首字期间定期发 SSE 注释心跳，避免 nginx fastcgi_read_timeout（默认 60s）误判为超时返回 502
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use (&$lastBeat, &$clientGone) {
+                $now = microtime(true);
+                if ($now - $lastBeat < 10) {
+                    return 0;
+                }
+                $lastBeat = $now;
+                if (!$this->streamHeartbeat()) {
+                    $clientGone = true;
+                    return 1; // 非 0 中止传输，客户端已断开
+                }
+                return 0;
+            },
             CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$status, &$upstreamError, &$emitted, &$clientGone) {
                 $length = strlen($chunk);
                 if ($status >= 400) {
@@ -724,6 +741,12 @@ class Api extends BaseController
                 return $length;
             },
         ]);
+
+        // 先发一条心跳建立响应，消除首字节前的静默窗口，避免 nginx 读超时
+        if (!$this->streamHeartbeat()) {
+            curl_close($ch);
+            return;
+        }
 
         $ok = curl_exec($ch);
         $error = curl_error($ch);
@@ -788,6 +811,17 @@ class Api extends BaseController
         $this->streamHeaders();
         echo 'event: ' . $event . "\n";
         echo 'data: ' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+        if (function_exists('flush')) {
+            @flush();
+        }
+        return !connection_aborted();
+    }
+
+    /** SSE 注释心跳：`:` 开头不是事件，前端解析器会忽略，仅用于重置 nginx 读超时计时 */
+    private function streamHeartbeat(): bool
+    {
+        $this->streamHeaders();
+        echo ": ping\n\n";
         if (function_exists('flush')) {
             @flush();
         }

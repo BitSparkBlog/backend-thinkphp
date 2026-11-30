@@ -241,6 +241,7 @@ pnpm build
 | `/image/...` 图片 404（文件已在 `storage/uploads/`） | 宝塔静态图片正则 location 抢先匹配，请求没进 PHP | 伪静态加 `location ^~ /image/` 与 `location ^~ /uploads/`，重载 Nginx |
 | 改了代码仍是旧页面 | `dist` 未更新或浏览器缓存 | 覆盖 `public/dist`，强刷浏览器 |
 | 后台接口 401 | 令牌过期，或 `JWT_SECRET` 被改动 | 重新登录；若改过密钥，AI 密钥也需重填 |
+| AI 编写流式接口返回 nginx 502 | 上游推理时间长，nginx `fastcgi_read_timeout` 或 PHP-FPM `request_terminate_timeout` 先超时 | 服务端已发 SSE 心跳保活并解除 PHP 脚本时限；仍 502 时按下方「AI 编写超时配置」调大三个超时值并重载 |
 
 ## 搜索引擎抓取（SEO）
 
@@ -425,6 +426,19 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - `database/bitspark.sql` 已包含所需配置；旧库首次在后台「系统设置 → AI 编写」保存时会自动写入 `bs_config.ai`，无需手动执行迁移脚本。历史 `.env` 中的 `AI_API_KEY / AI_BASE_URL / AI_MODEL` 仅作迁移兜底（占位符 `your-api-key` 无效），建议迁移后删除。
 - 更换 `JWT_SECRET` 会导致已存密文无法解密，需要重新填写一次 API Key。
 - 编辑器默认走 `/api/ai/write/stream` 流式输出：上游 `stream=true`，服务端只透传 `choices[].delta.content`；响应头带 `X-Accel-Buffering: no`，Nginx / PHP-FPM 需关闭缓冲才能实时到浏览器。非流式的 `/api/ai/write` 保留作兼容回退。
+- 服务端已解除 PHP `max_execution_time` 限制，并在等待上游首字期间每 10 秒发一条 SSE 注释心跳（前端忽略），避免长时间无数据被 nginx 判为读超时。
+
+### AI 编写超时配置
+
+AI 长文推理常超过 nginx 默认 60 秒，若心跳仍不足以避免 502，需在服务器调大三处超时（宝塔面板对应入口）：
+
+| 配置项 | 位置 | 建议值 |
+| --- | --- | --- |
+| `fastcgi_read_timeout` | 站点「设置 → 配置文件」的 `server` 块 | `300s` |
+| `request_terminate_timeout` | PHP「设置 → 配置修改」的 `www.conf` | `0`（不限制）或 `300` |
+| `max_execution_time` | PHP「设置 → 配置修改」的 `php.ini` | `0` 或 `300` |
+
+改完重载 Nginx 与 PHP-FPM 再试。若上游接口地址、模型名或密钥有误导致长时间无响应，服务端会在 180 秒后返回带具体原因的 `event: error`，前端据此提示，不会一直转圈。
 
 ## 数据库
 
