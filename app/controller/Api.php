@@ -515,18 +515,85 @@ class Api extends BaseController
             return $this->fail('请求数据格式错误');
         }
 
+        $context = $this->resolveAiContext($payload);
+        if (isset($context['error'])) {
+            return $this->fail((string) $context['error'], (int) ($context['status'] ?? 400));
+        }
+        $model = $context['model'];
+
+        $body = json_encode([
+            'model' => $model,
+            'messages' => [
+                ['role' => 'system', 'content' => $context['system']],
+                ['role' => 'user', 'content' => $context['userText']],
+            ],
+            'temperature' => 0.7,
+            'stream' => false,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        [$raw, $error] = $this->httpPostJson($context['baseUrl'] . '/chat/completions', (string) $body, $context['apiKey']);
+        if ($error !== '') {
+            return $this->fail('AI 服务请求失败：' . $error, 502);
+        }
+        $decoded = json_decode($raw, true);
+        $text = $decoded['choices'][0]['message']['content'] ?? '';
+        if (!is_string($text) || trim($text) === '') {
+            return $this->fail('AI 未返回内容', 502);
+        }
+
+        return $this->ok(['content' => $text]);
+    }
+
+    /**
+     * AI 编写（流式）：与 aiWrite 共用校验与配置，代理上游 stream=true 的
+     * chat/completions，把每个 delta 以 SSE 推送给编辑器。
+     */
+    public function aiWriteStream()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $context = $this->resolveAiContext($payload);
+        if (isset($context['error'])) {
+            return $this->fail((string) $context['error'], (int) ($context['status'] ?? 400));
+        }
+
+        $body = json_encode([
+            'model' => $context['model'],
+            'messages' => [
+                ['role' => 'system', 'content' => $context['system']],
+                ['role' => 'user', 'content' => $context['userText']],
+            ],
+            'temperature' => 0.7,
+            'stream' => true,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $this->streamProxy(
+            $context['baseUrl'] . '/chat/completions',
+            (string) $body,
+            $context['apiKey']
+        );
+    }
+
+    /** 解析 AI 编写请求：校验参数、读取配置，返回上游请求所需的上下文 */
+    private function resolveAiContext(array $payload): array
+    {
         $prompt = trim((string) ($payload['prompt'] ?? ''));
         $mode = (string) ($payload['mode'] ?? 'article');
         $title = trim((string) ($payload['title'] ?? ''));
         $content = trim((string) ($payload['content'] ?? ''));
         if ($prompt === '') {
-            return $this->fail('请输入写作要求');
+            return ['error' => '请输入写作要求', 'status' => 400];
         }
         if (mb_strlen($prompt) > 2000) {
-            return $this->fail('写作要求不能超过 2000 字');
+            return ['error' => '写作要求不能超过 2000 字', 'status' => 400];
         }
         if (!in_array($mode, ['outline', 'article', 'continue', 'polish'], true)) {
-            return $this->fail('不支持的写作模式');
+            return ['error' => '不支持的写作模式', 'status' => 400];
         }
 
         $ai = $this->aiConfig();
@@ -539,7 +606,7 @@ class Api extends BaseController
             }
         }
         if ($apiKey === '') {
-            return $this->fail('未配置 API 密钥，请在后台「系统设置 → AI 编写」中填写', 503);
+            return ['error' => '未配置 API 密钥，请在后台「系统设置 → AI 编写」中填写', 'status' => 503];
         }
         $baseUrl = $ai['baseUrl'] !== ''
             ? $ai['baseUrl']
@@ -557,27 +624,205 @@ class Api extends BaseController
             $userText .= "\n现有正文：\n" . mb_substr($content, 0, 8000);
         }
 
-        $body = json_encode([
+        return [
+            'system' => $system,
+            'userText' => $userText,
+            'baseUrl' => rtrim($baseUrl, '/'),
             'model' => $model,
-            'messages' => [
-                ['role' => 'system', 'content' => $system],
-                ['role' => 'user', 'content' => $userText],
+            'apiKey' => $apiKey,
+        ];
+    }
+
+    /**
+     * 上游 SSE → 前端 SSE 透传：cURL 逐块接收，仅转发 choices[].delta.content。
+     * 写回调里直接 echo + flush 并结束响应，绕过框架响应层，避免攒包；
+     * 上游不可用时回退到一次性请求（仍按 SSE 事件输出）。
+     */
+    private function streamProxy(string $url, string $body, string $apiKey)
+    {
+        if (!function_exists('curl_init')) {
+            [$raw, $error] = $this->httpPostJson($url, $body, $apiKey);
+            if ($error !== '') {
+                $this->streamError('AI 服务请求失败：' . $error);
+                return;
+            }
+            $decoded = json_decode($raw, true);
+            $text = is_array($decoded) ? ($decoded['choices'][0]['message']['content'] ?? '') : '';
+            if (!is_string($text) || $text === '') {
+                $this->streamError('AI 未返回内容');
+                return;
+            }
+            $this->streamOnce($text);
+            return;
+        }
+
+        $buffer = '';
+        $status = 0;
+        $upstreamError = '';
+        $emitted = false;
+        $clientGone = false;
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'Authorization: Bearer ' . $apiKey,
+                'Accept: text/event-stream',
             ],
-            'temperature' => 0.7,
-            'stream' => false,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => 180,
+            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$status, &$upstreamError, &$emitted, &$clientGone) {
+                $length = strlen($chunk);
+                if ($status >= 400) {
+                    $upstreamError .= $chunk;
+                    return $length;
+                }
+                // SSE 事件以空行分隔；单行可能跨 chunk，先攒缓冲再逐行解析
+                $buffer .= $chunk;
+                while (($pos = strpos($buffer, "\n")) !== false) {
+                    $line = trim(substr($buffer, 0, $pos));
+                    $buffer = substr($buffer, $pos + 1);
+                    if ($line === '' || strpos($line, 'data:') !== 0) {
+                        continue;
+                    }
+                    $data = trim(substr($line, 5));
+                    if ($data === '[DONE]') {
+                        continue;
+                    }
+                    $decoded = json_decode($data, true);
+                    if (!is_array($decoded)) {
+                        continue;
+                    }
+                    // 上游错误对象：{"error":{"message":"..."}}
+                    if (isset($decoded['error'])) {
+                        $message = $decoded['error']['message'] ?? '';
+                        $upstreamError .= is_string($message) ? $message : '';
+                        continue;
+                    }
+                    $delta = $decoded['choices'][0]['delta']['content'] ?? '';
+                    if (!is_string($delta) || $delta === '') {
+                        continue;
+                    }
+                    $emitted = true;
+                    if (!$this->emitSse('delta', ['content' => $delta])) {
+                        // 客户端已断开：返回 0 让 cURL 中止，避免继续消耗上游额度
+                        $clientGone = true;
+                        return 0;
+                    }
+                }
+                return $length;
+            },
+            CURLOPT_HEADERFUNCTION => function ($ch, $header) use (&$status) {
+                $length = strlen($header);
+                if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $header, $matches) === 1) {
+                    $status = (int) $matches[1];
+                }
+                return $length;
+            },
+        ]);
 
-        [$raw, $error] = $this->httpPostJson($baseUrl . '/chat/completions', (string) $body, $apiKey);
-        if ($error !== '') {
-            return $this->fail('AI 服务请求失败：' . $error, 502);
+        $ok = curl_exec($ch);
+        $error = curl_error($ch);
+        curl_close($ch);
+
+        if ($clientGone) {
+            return;
         }
+        if ($upstreamError !== '') {
+            $this->streamError($this->aiErrorMessage($upstreamError, $status));
+            return;
+        }
+        if ($error !== '' && !$emitted) {
+            $this->streamError('AI 服务连接失败：' . mb_substr($error, 0, 160));
+            return;
+        }
+        if ($ok === false && !$emitted) {
+            $this->streamError('AI 服务请求失败');
+            return;
+        }
+        if (!$emitted) {
+            $this->streamError('AI 未返回内容');
+            return;
+        }
+
+        $this->streamDone();
+    }
+
+    /** 解析上游错误响应体，提取 message 字段 */
+    private function aiErrorMessage(string $raw, int $status): string
+    {
         $decoded = json_decode($raw, true);
-        $text = $decoded['choices'][0]['message']['content'] ?? '';
-        if (!is_string($text) || trim($text) === '') {
-            return $this->fail('AI 未返回内容', 502);
+        if (is_array($decoded)) {
+            $message = (string) ($decoded['error']['message'] ?? $decoded['message'] ?? '');
+            if ($message !== '') {
+                return mb_substr($message, 0, 200);
+            }
         }
+        return $status > 0 ? 'AI 服务返回 HTTP ' . $status : mb_substr($raw, 0, 200);
+    }
 
-        return $this->ok(['content' => $text]);
+    /** SSE 响应头：禁用各级缓冲，避免 Nginx / PHP-FPM 攒包导致流式变一次性 */
+    private function streamHeaders(): void
+    {
+        if (!headers_sent()) {
+            header('Content-Type: text/event-stream; charset=utf-8');
+            header('Cache-Control: no-cache, no-transform');
+            header('X-Accel-Buffering: no');
+            header('Connection: keep-alive');
+        }
+        while (ob_get_level() > 0) {
+            @ob_end_flush();
+        }
+        if (function_exists('ob_implicit_flush')) {
+            ob_implicit_flush(true);
+        }
+    }
+
+    /** 发送一个 SSE 事件并立即冲刷；返回 false 表示客户端已断开 */
+    private function emitSse(string $event, array $data): bool
+    {
+        $this->streamHeaders();
+        echo 'event: ' . $event . "\n";
+        echo 'data: ' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+        if (function_exists('flush')) {
+            @flush();
+        }
+        return !connection_aborted();
+    }
+
+    /** 输出 error 事件并终止响应 */
+    private function streamError(string $message): void
+    {
+        $this->emitSse('error', ['message' => $message]);
+        $this->streamEnd();
+    }
+
+    /** 输出 done 事件并终止响应 */
+    private function streamDone(): void
+    {
+        $this->emitSse('done', []);
+        $this->streamEnd();
+    }
+
+    /** cURL 不可用时的降级：一次性文本包装成单个 delta + done */
+    private function streamOnce(string $text): void
+    {
+        $this->emitSse('delta', ['content' => $text]);
+        $this->streamDone();
+    }
+
+    /** 冲刷剩余缓冲并终止：避免框架在 SSE 后追加模板或 JSON */
+    private function streamEnd(): void
+    {
+        if (function_exists('flush')) {
+            @flush();
+        }
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        }
+        exit;
     }
 
     /** 保存 AI 编写配置：密钥加密写入 bs_config.ai，接口地址与模型明文存储 */

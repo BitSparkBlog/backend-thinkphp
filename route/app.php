@@ -21,6 +21,7 @@ Route::post('api/article', 'api/createArticle');
 Route::put('api/article/:id', 'api/updateArticle');
 Route::delete('api/article/:id', 'api/deleteArticle');
 Route::post('api/ai/write', 'api/aiWrite');
+Route::post('api/ai/write/stream', 'api/aiWriteStream');
 Route::post('api/upload/avatar', 'api/uploadAvatar');
 Route::post('api/upload/:type', 'api/uploadBrand');
 Route::post('api/cate', 'api/createCate');

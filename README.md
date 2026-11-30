@@ -319,7 +319,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `PUT` | `/api/config/brand` | 保存品牌标识（需 JWT），字段白名单：`logo` / `logoDark` / `favicon` |
 | `PUT` | `/api/config/site` | 保存网站设置（需 JWT），字段白名单：`title` / `subtitle` / `siteUrl` / `seoDescription` / `keywords` / `siteStartDate` / `icp` / `police` / `copyright` / `github` / `powered`；站点字段写入 `web_config`（`siteUrl` 供友链页本站信息展示），`siteStartDate` 写入 `bs_config.site_start_date`（格式 `YYYY-MM-DDTHH:mm`，兼容纯日期并补 `T00:00`，前台运行时间读此项），`icp` / `police` 写入 `beian[0]` / `beian[1].label`，`copyright` 写 `footer`、`github` 写 `social[GitHub].url`、`powered` 写 `powered`；`social` 数组完整替换 `web_config.social`（name/url/icon；`type=image` 时额外存 `image` 图片地址，缺省 link 兼容旧配置），`technologyList` 数组（name/icon）写入 `about_section.technology`；返回保存后的字段、完整 `webConfig` 与 `technologyList` |
 | `PUT` | `/api/config/settings` | 保存显示 / 互动 / 图片水印三组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`，watermark 写 `bs_config.watermark`；页脚信息已合并到 `/api/config/site`；返回保存后的 groups 与 webConfig |
-| `POST` | `/api/ai/write` | AI 编写（需 JWT），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
+| `POST` | `/api/ai/write` | AI 编写（需 JWT，非流式兼容接口），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
+| `POST` | `/api/ai/write/stream` | AI 编写流式接口（需 JWT），body 同上；以 `text/event-stream` 逐帧返回 `event: delta`（`data: {"content":"..."}`）、`event: error`（`data: {"message":"..."}`）、`event: done`；编辑器逐块写入，首字前显示「AI 正在思考中」 |
 | `PUT` | `/api/admin/baidu/token` | 保存百度站长 Token（需 JWT），body `{ token, clearToken? }`；`clearToken=true` 优先，AES-256-GCM 加密写入 `bs_config.baidu`，明文不回显 |
 | `POST` | `/api/admin/baidu/push` | 手动 / 批量推送文章（需 JWT），body `{ ids: string[], force? }`；仅已发布文章可推送，默认跳过已推送，成功记录写入 `bs_config.baidu_push` |
 | `PUT` | `/api/admin/baidu/sitemap` | 保存 sitemap 设置（需 JWT），body `{ changefreq, priority, includeCate, includeTag, includePages }`；写入 `bs_config.baidu_sitemap` |
@@ -423,6 +424,7 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - 未填写密钥时编辑器会收到明确错误提示，不会发出无效请求。API Key 留空表示保持原值，勾选「清除密钥」才会删除。
 - `database/bitspark.sql` 已包含所需配置；旧库首次在后台「系统设置 → AI 编写」保存时会自动写入 `bs_config.ai`，无需手动执行迁移脚本。历史 `.env` 中的 `AI_API_KEY / AI_BASE_URL / AI_MODEL` 仅作迁移兜底（占位符 `your-api-key` 无效），建议迁移后删除。
 - 更换 `JWT_SECRET` 会导致已存密文无法解密，需要重新填写一次 API Key。
+- 编辑器默认走 `/api/ai/write/stream` 流式输出：上游 `stream=true`，服务端只透传 `choices[].delta.content`；响应头带 `X-Accel-Buffering: no`，Nginx / PHP-FPM 需关闭缓冲才能实时到浏览器。非流式的 `/api/ai/write` 保留作兼容回退。
 
 ## 数据库
 
