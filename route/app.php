@@ -28,6 +28,10 @@ Route::get('uploads/:path', 'api/serveImage')->pattern(['path' => '[\w\-\.\/]+']
 Route::put('api/admin/about', 'api/saveAbout');
 Route::put('api/admin/resume', 'api/saveResume');
 Route::put('api/admin/slides', 'api/saveSlides');
+// 访客公开提交：按后台互动设置决定先审后发与垃圾过滤，不在 JWT 保护范围内
+Route::post('api/comment', 'api/submitComment');
+Route::post('api/wall', 'api/submitWall');
+Route::post('api/link', 'api/submitLink');
 // 通用资源整表同步：相册/友链/标签/评论/留言/回声/装备/鱼塘/足迹/里程碑/闪念/赞助
 Route::put('api/admin/sync/:resource', 'api/syncResource');
 // 账号管理：须放在通配 admin/:section 之前，避免被当作普通 section

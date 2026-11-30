@@ -96,7 +96,7 @@ class Api extends BaseController
         $cateMap = array_column($cateRows, null, 'id');
         $tagMap = array_column($tagRows, null, 'id');
         $articleList = $this->articles($cateMap, $tagMap);
-        $commentList = $this->comments();
+        $commentList = $this->comments(true);
         $recordList = $this->records();
         $albumList = $this->albums();
 
@@ -120,10 +120,10 @@ class Api extends BaseController
             'tagList' => array_values(array_map(fn($t) => $this->mapTag($t), $tagRows)),
             'articleList' => $articleList,
             'commentList' => $commentList,
-            'wallList' => $this->simple('wall'),
+            'wallList' => $this->publicRows('wall'),
             'echoList' => $this->echoes(),
             'recordList' => $recordList,
-            'friendList' => $this->simple('link'),
+            'friendList' => $this->publicRows('link'),
             'sponsorTiers' => $this->simple('sponsor_tier'),
             'sponsorRecords' => $this->simple('sponsor_record'),
             'brandPartners' => $this->simple('brand_partner'),
@@ -277,20 +277,20 @@ class Api extends BaseController
                     'cateList' => $this->cateTree($this->rows('cate')),
                     'tagList' => $this->tagList(),
                     'articleList' => $this->articleRows(),
-                    'commentList' => $this->comments(),
+                    'commentList' => $this->comments(true),
                     'recordList' => $this->records(),
                     'about' => $this->profileData($configs)['about'],
                 ];
             case 'home':
                 return [
-                    'wallList' => $this->simple('wall'),
+                    'wallList' => $this->publicRows('wall'),
                     'articleList' => $this->articleRows(),
                     'cateList' => $this->cateTree($this->rows('cate')),
                     'tagList' => $this->tagList(),
-                    'friendList' => $this->simple('link'),
+                    'friendList' => $this->publicRows('link'),
                 ];
             case 'article':
-                return ['articleList' => $this->articleRows(), 'commentList' => $this->comments()];
+                return ['articleList' => $this->articleRows(), 'commentList' => $this->comments(true)];
             case 'cate':
                 return ['cateList' => $this->cateTree($this->rows('cate')), 'articleList' => $this->articleRows()];
             case 'tags':
@@ -307,11 +307,11 @@ class Api extends BaseController
             case 'album':
                 return ['albumList' => $this->albums()];
             case 'wall':
-                return ['wallList' => $this->simple('wall')];
+                return ['wallList' => $this->publicRows('wall')];
             case 'record':
                 return ['recordList' => $this->records()];
             case 'friend':
-                return ['friendList' => $this->simple('link')];
+                return ['friendList' => $this->publicRows('link')];
             case 'sponsor':
                 return [
                     'sponsorTiers' => $this->simple('sponsor_tier'),
@@ -1046,6 +1046,123 @@ class Api extends BaseController
             ]),
             'webConfig' => $webConfig,
         ]);
+    }
+
+    /**
+     * 访客提交评论：公开接口，按「评论先审后发」决定初始状态，命中垃圾规则时直接标 spam。
+     * 返回 status 供前端提示；待审核内容不会出现在前台列表。
+     */
+    public function submitComment()
+    {
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $nickname = trim((string) ($payload['nickname'] ?? ''));
+        $content = trim((string) ($payload['content'] ?? ''));
+        $articleId = (string) ($payload['articleId'] ?? '');
+        if ($nickname === '' || $content === '') {
+            return $this->fail('昵称与内容不能为空');
+        }
+        if (mb_strlen($nickname) > 64 || mb_strlen($content) > 2000) {
+            return $this->fail('昵称或内容超出长度限制');
+        }
+        if ($articleId === '') {
+            return $this->fail('文章标识缺失');
+        }
+        if ($error = $this->visitorGuard('comment')) {
+            return $error;
+        }
+
+        $status = $this->initialStatus('commentReview', $content);
+        $id = $this->uuid();
+        Db::name('comment')->insert([
+            'id' => $id,
+            'article_id' => $articleId,
+            'parent_id' => (string) ($payload['parentId'] ?? '') ?: null,
+            'nickname' => mb_substr($nickname, 0, 64),
+            'avatar' => mb_substr((string) ($payload['avatar'] ?? ''), 0, 255),
+            'email' => mb_substr((string) ($payload['email'] ?? ''), 0, 128),
+            'site' => mb_substr((string) ($payload['site'] ?? ''), 0, 255),
+            'address' => $this->clientIp(),
+            'content' => $content,
+            'status' => $status,
+            'create_time' => date('Y-m-d H:i:s'),
+        ]);
+        return $this->ok(['id' => $id, 'status' => $status]);
+    }
+
+    /** 访客提交留言：按「留言先审后发」决定初始状态 */
+    public function submitWall()
+    {
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $name = trim((string) ($payload['name'] ?? ''));
+        $content = trim((string) ($payload['content'] ?? ''));
+        if ($name === '' || $content === '') {
+            return $this->fail('昵称与内容不能为空');
+        }
+        if (mb_strlen($name) > 64 || mb_strlen($content) > 500) {
+            return $this->fail('昵称或内容超出长度限制');
+        }
+        if ($error = $this->visitorGuard('wall')) {
+            return $error;
+        }
+
+        $status = $this->initialStatus('messageReview', $content);
+        $id = $this->uuid();
+        Db::name('wall')->insert([
+            'id' => $id,
+            'name' => mb_substr($name, 0, 64),
+            'content' => $content,
+            'avatar' => mb_substr((string) ($payload['avatar'] ?? ''), 0, 255),
+            'site' => mb_substr((string) ($payload['site'] ?? ''), 0, 255),
+            'address' => $this->clientIp(),
+            'status' => $status,
+            'create_time' => date('Y-m-d H:i:s'),
+        ]);
+        return $this->ok(['id' => $id, 'status' => $status]);
+    }
+
+    /** 访客申请友链：按「友链先审后发」决定初始状态 */
+    public function submitLink()
+    {
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $name = trim((string) ($payload['name'] ?? ''));
+        $url = trim((string) ($payload['url'] ?? ''));
+        if ($name === '' || $url === '') {
+            return $this->fail('站点名称与地址不能为空');
+        }
+        if (!filter_var($url, FILTER_VALIDATE_URL) || !preg_match('/^https?:\/\//i', $url)) {
+            return $this->fail('站点地址需以 http(s):// 开头');
+        }
+        if (mb_strlen($name) > 128 || mb_strlen($url) > 255) {
+            return $this->fail('站点名称或地址超出长度限制');
+        }
+        $description = mb_substr(trim((string) ($payload['description'] ?? '')), 0, 500);
+        if ($error = $this->visitorGuard('link')) {
+            return $error;
+        }
+
+        $status = $this->initialStatus('linkReview', $name . ' ' . $description);
+        $id = $this->uuid();
+        Db::name('link')->insert([
+            'id' => $id,
+            'name' => mb_substr($name, 0, 128),
+            'url' => $url,
+            'avatar' => mb_substr((string) ($payload['avatar'] ?? ''), 0, 255),
+            'description' => $description,
+            'email' => mb_substr((string) ($payload['email'] ?? ''), 0, 128),
+            'sort' => 0,
+            'status' => $status,
+            'create_time' => date('Y-m-d H:i:s'),
+        ]);
+        return $this->ok(['id' => $id, 'status' => $status]);
     }
 
     /** 保存网站设置：站点信息 / SEO / 页脚信息 / ICP 与公安备案号，统一写入 web_config */
@@ -2421,6 +2538,52 @@ class Api extends BaseController
         ];
     }
 
+    /** 访客提交护栏：按 IP + 类型限流，超限返回错误 */
+    private function visitorGuard(string $scope)
+    {
+        $key = 'submit_guard:' . $scope . ':' . md5($this->clientIp());
+        $hits = (int) Cache::get($key, 0);
+        if ($hits >= 10) {
+            return $this->fail('提交过于频繁，请稍后再试', 429);
+        }
+        Cache::set($key, $hits + 1, 60);
+        return null;
+    }
+
+    /** 按互动开关决定初始状态：antiSpam 命中直接 spam，否则先审后发开则 pending */
+    private function initialStatus(string $reviewKey, string $content): string
+    {
+        $flags = [];
+        foreach ($this->configs()['interaction'] ?? [] as $item) {
+            if (is_array($item) && isset($item['key'])) {
+                $flags[$item['key']] = !empty($item['value']);
+            }
+        }
+        if (!empty($flags['antiSpam']) && $this->isSpam($content)) {
+            return 'spam';
+        }
+        return !empty($flags[$reviewKey]) ? 'pending' : 'approved';
+    }
+
+    /** 垃圾规则：敏感词命中或链接堆砌。规则集中在此，便于后续扩展 */
+    private function isSpam(string $content): bool
+    {
+        foreach (['博彩', '赌博', '色情', '加微信', '刷单', '返利', '代开发票', '办证', '兼职日结'] as $word) {
+            if (mb_strpos($content, $word) !== false) {
+                return true;
+            }
+        }
+        return preg_match_all('/https?:\/\//i', $content) > 2;
+    }
+
+    /** 客户端 IP：优先取代理链首段 */
+    private function clientIp(): string
+    {
+        $forwarded = (string) $this->request->header('X-Forwarded-For', '');
+        $ip = $forwarded !== '' ? explode(',', $forwarded)[0] : (string) $this->request->ip();
+        return mb_substr(trim($ip), 0, 64);
+    }
+
     private function uuid(): string
     {
         return sprintf(
@@ -2678,9 +2841,14 @@ class Api extends BaseController
         return $list;
     }
 
-    private function comments(): array
+    /** $public=true 只返回已通过审核的顶层评论及其通过审核的子评论 */
+    private function comments(bool $public = false): array
     {
-        $items = array_map(fn($row) => $this->camel($row), $this->rows('comment'));
+        $rows = $this->rows('comment');
+        if ($public) {
+            $rows = array_values(array_filter($rows, fn($row) => ($row['status'] ?? 'approved') === 'approved'));
+        }
+        $items = array_map(fn($row) => $this->camel($row), $rows);
         $byParent = [];
         foreach ($items as $item) {
             $byParent[$item['parentId'] ?: ''][] = $item;
@@ -2722,6 +2890,15 @@ class Api extends BaseController
             $list[] = $item;
         }
         return $list;
+    }
+
+    /** 前台只读数据：仅返回审核通过的记录，避免后台待审/垃圾内容泄露到前台 */
+    private function publicRows(string $table): array
+    {
+        return array_values(array_filter(
+            $this->simple($table),
+            fn($row) => ($row['status'] ?? 'approved') === 'approved'
+        ));
     }
 
     private function simple(string $table): array

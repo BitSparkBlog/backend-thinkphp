@@ -308,6 +308,9 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `GET` | `/api/admin/:section` | 后台按管理页面单独取数，统一包在 `data.admin` 下（见下方清单） |
 | `GET` | `/api/bootstrap` | 兼容旧调用的聚合接口，一次性返回全部数据；前端已不再使用 |
 | `GET` | `/api/captcha` | 生成图片验证码，返回 `{ id, image }`，`image` 为 SVG data URI |
+| `POST` | `/api/comment` | 访客提交评论（**无需 JWT**），body `{ articleId, nickname, content, email?, avatar?, site?, parentId? }`，返回 `{ id, status }` |
+| `POST` | `/api/wall` | 访客提交留言（**无需 JWT**），body `{ name, content, avatar?, site? }`，返回 `{ id, status }` |
+| `POST` | `/api/link` | 访客申请友链（**无需 JWT**），body `{ name, url, avatar?, description?, email? }`，`url` 须为 http(s) 绝对地址，返回 `{ id, status }` |
 | `POST` | `/api/login` | 管理员登录，需携带验证码，返回 JWT |
 | `GET` | `/api/me` | 校验 `Authorization: Bearer <token>`，返回当前令牌信息 |
 | `PUT` | `/api/config/profile` | 保存统一个人资料（需 JWT），字段白名单：姓名、头像、年龄、职位、角色、所在地、邮箱、GitHub、电话、签名、简介、标签、MBTI、家的经度 `homeLongitude` 与纬度 `homeLatitude`（供足迹地图飞线起点使用，经度 -180~180、纬度 -90~90，允许传空值清空） |
@@ -328,6 +331,20 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `DELETE` | `/api/admin/account/:id` | 删除账号（需 superadmin JWT，软删除；禁止删除当前登录账号） |
 | `GET` | `/api/:resource` | 读取单张业务表 |
 | `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
+
+### 访客提交与审核
+
+三个公开提交接口按 `bs_config.interaction` 的四个开关决定写入状态，返回 `status` 供前端提示：
+
+| 开关 key | 作用 |
+| --- | --- |
+| `commentReview` / `messageReview` / `linkReview` | 开启时新提交落 `pending`，关闭时直接 `approved` |
+| `antiSpam` | 开启时命中敏感词或链接堆砌（>2 个）直接落 `spam` |
+
+- `spam` 优先级高于先审后发；三种状态均落库，后台可在对应管理页审核或改回。
+- 前台所有 section 只输出 `status = approved` 的记录，待审与垃圾内容不会提前泄露；后台 section 保留全量。
+- 同一 IP + 类型 60 秒内最多提交 10 次，超限返回 429。
+- 敏感词表在 `Api::isSpam()` 中集中维护。
 
 ### 前台 section 清单
 
