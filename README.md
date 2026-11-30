@@ -427,6 +427,7 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - 更换 `JWT_SECRET` 会导致已存密文无法解密，需要重新填写一次 API Key。
 - 编辑器默认走 `/api/ai/write/stream` 流式输出：上游 `stream=true`，服务端只透传 `choices[].delta.content`；响应头带 `X-Accel-Buffering: no`，Nginx / PHP-FPM 需关闭缓冲才能实时到浏览器。非流式的 `/api/ai/write` 保留作兼容回退。
 - 服务端已解除 PHP `max_execution_time` 限制，并在等待上游首字期间每 10 秒发一条 SSE 注释心跳（前端忽略），避免长时间无数据被 nginx 判为读超时。
+- 兼容不按 `stream=true` 返回的上游：若整段响应里没有任何 delta 帧，服务端会兜底把一次性 JSON（`choices[0].message.content` / `choices[0].text` / `content` / `data.content`，含 `data:` 包裹）解析为正文并作为单个 delta 下发，避免前端误报「AI 未返回内容」；此降级下文字一次性出现，不逐字输出。
 
 ### AI 编写超时配置
 

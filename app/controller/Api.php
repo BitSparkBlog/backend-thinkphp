@@ -661,6 +661,7 @@ class Api extends BaseController
         }
 
         $buffer = '';
+        $rawBuffer = '';
         $status = 0;
         $upstreamError = '';
         $emitted = false;
@@ -692,12 +693,15 @@ class Api extends BaseController
                 }
                 return 0;
             },
-            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$status, &$upstreamError, &$emitted, &$clientGone) {
+            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$rawBuffer, &$status, &$upstreamError, &$emitted, &$clientGone) {
                 $length = strlen($chunk);
                 if ($status >= 400) {
                     $upstreamError .= $chunk;
                     return $length;
                 }
+                // 保留上游完整原文：部分 AI 服务忽略 stream=true，返回一次性 JSON 而非 SSE，
+                // 此时逐行解析拿不到 delta，需要在传输结束后兜底解析这块内容。
+                $rawBuffer .= $chunk;
                 // SSE 事件以空行分隔；单行可能跨 chunk，先攒缓冲再逐行解析
                 $buffer .= $chunk;
                 while (($pos = strpos($buffer, "\n")) !== false) {
@@ -768,6 +772,13 @@ class Api extends BaseController
             return;
         }
         if (!$emitted) {
+            // 上游忽略 stream=true 时返回一次性 JSON（choices[0].message.content），
+            // 没有 SSE data 帧，逐行解析拿不到 delta；这里兜底解析并作为单个 delta 下发。
+            $plain = $this->extractUpstreamContent($rawBuffer);
+            if ($plain !== '') {
+                $this->streamOnce($plain);
+                return;
+            }
             $this->streamError('AI 未返回内容');
             return;
         }
@@ -786,6 +797,41 @@ class Api extends BaseController
             }
         }
         return $status > 0 ? 'AI 服务返回 HTTP ' . $status : mb_substr($raw, 0, 200);
+    }
+
+    /**
+     * 从上游「一次性响应」里提取正文，兼容忽略 stream=true 的服务。
+     * 依次识别：choices[0].message.content / choices[0].text / content / data.content，
+     * 以及被 SSE data: 包裹但无 delta 字段的完整 JSON。取不到返回空串。
+     */
+    private function extractUpstreamContent(string $raw): string
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return '';
+        }
+
+        $candidates = [$raw];
+        // 兼容 data: {...} 形式的单行 JSON（无 choices[].delta.content 的场景）
+        if (strpos($raw, 'data:') === 0) {
+            $candidates[] = trim(substr($raw, 5));
+        }
+
+        foreach ($candidates as $candidate) {
+            $decoded = json_decode($candidate, true);
+            if (!is_array($decoded)) {
+                continue;
+            }
+            $text = $decoded['choices'][0]['message']['content']
+                ?? $decoded['choices'][0]['text']
+                ?? $decoded['content']
+                ?? $decoded['data']['content']
+                ?? '';
+            if (is_string($text) && trim($text) !== '') {
+                return $text;
+            }
+        }
+        return '';
     }
 
     /** SSE 响应头：禁用各级缓冲，避免 Nginx / PHP-FPM 攒包导致流式变一次性 */
