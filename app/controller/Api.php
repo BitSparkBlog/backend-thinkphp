@@ -14,6 +14,14 @@ class Api extends BaseController
     private const JWT_TTL = 604800;
     private const SECRET_DOMAIN_AI = 'bitspark:ai:api-key:v1';
     private const SECRET_DOMAIN_BAIDU = 'bitspark:baidu:token:v1';
+    private const SITEMAP_CHANGEFREQ = ['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never'];
+
+    /** Sitemap 默认收录的静态页面（首页始终单独收录） */
+    private const SITEMAP_PAGES = [
+        '/data', '/album', '/wall', '/record', '/friend', '/sponsors',
+        '/footprint', '/milestone', '/fishpond', '/echoes', '/resume',
+        '/equipment', '/my',
+    ];
 
     /** 图片上传类型 => 私有原图存储子目录 */
     private const UPLOAD_TYPES = [
@@ -670,6 +678,113 @@ class Api extends BaseController
         return $this->ok(['baiduSettings' => $this->baiduSettingsView($this->configs())]);
     }
 
+    /** 保存 sitemap 生成设置：写入 bs_config.baidu_sitemap，不新增数据表 */
+    public function saveBaiduSitemap()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $configs = $this->configs();
+        $stored = is_array($configs['baidu_sitemap'] ?? null) ? $configs['baidu_sitemap'] : [];
+        $next = array_merge($stored, $this->normalizeSitemapConfig($payload, $stored));
+        $this->setConfigValue('baidu_sitemap', $next);
+
+        return $this->ok(['baiduSettings' => $this->baiduSettingsView($this->configs())]);
+    }
+
+    /** 生成 sitemap.xml：只收录已发布文章，文件写入 public/sitemap.xml */
+    public function generateBaiduSitemap()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+
+        $configs = $this->configs();
+        $settings = $this->baiduSettingsView($configs);
+        if ($settings['siteUrl'] === '') {
+            return $this->fail('请先在系统设置中填写站点地址', 503);
+        }
+
+        $stored = is_array($configs['baidu_sitemap'] ?? null) ? $configs['baidu_sitemap'] : [];
+        $config = $this->normalizeSitemapConfig([], $stored);
+        $entries = [];
+        $add = function (string $path, string $lastmod, float $priority) use (&$entries, $settings): void {
+            $loc = $settings['siteUrl'] . $path;
+            $entries[$loc] = ['loc' => $loc, 'lastmod' => $lastmod, 'priority' => $priority];
+        };
+
+        $today = date('Y-m-d');
+        $add('/', $today, 1.0);
+        if ($config['includePages']) {
+            foreach (self::SITEMAP_PAGES as $page) {
+                $add($page, $today, 0.6);
+            }
+        }
+        if ($config['includeCate']) {
+            foreach ($this->rows('cate') as $cate) {
+                $add('/cate/' . rawurlencode((string) $cate['id']), $today, 0.7);
+            }
+        }
+        if ($config['includeTag']) {
+            $add('/tags', $today, 0.6);
+            foreach ($this->rows('tag') as $tag) {
+                $add('/tag/' . rawurlencode((string) $tag['id']), $today, 0.5);
+            }
+        }
+
+        foreach ($this->articleRows() as $article) {
+            if (($article['status'] ?? '') !== 'published') {
+                continue;
+            }
+            $lastmod = (string) ($article['updateTime'] ?? '');
+            if ($lastmod === '') {
+                $lastmod = (string) ($article['createTime'] ?? '');
+            }
+            $add(
+                '/article/' . rawurlencode((string) $article['id']),
+                substr($lastmod, 0, 10),
+                (float) $config['priority']
+            );
+        }
+
+        $xml = $this->buildSitemapXml($entries, (string) $config['changefreq']);
+        $path = root_path() . 'public' . DIRECTORY_SEPARATOR . 'sitemap.xml';
+        $dir = dirname($path);
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return $this->fail('public 目录不存在且无法创建', 500);
+        }
+        if (!is_writable($dir)) {
+            return $this->fail('public 目录不可写，无法生成 sitemap.xml', 500);
+        }
+        if (file_exists($path) && !is_writable($path)) {
+            return $this->fail('sitemap.xml 不可写，请检查文件权限', 500);
+        }
+        $bytes = file_put_contents($path, $xml, LOCK_EX);
+        if ($bytes === false) {
+            return $this->fail('sitemap.xml 写入失败', 500);
+        }
+
+        $this->setConfigValue('baidu_sitemap', array_merge($stored, $config, [
+            'generatedAt' => date('Y-m-d H:i:s'),
+            'count' => count($entries),
+            'size' => (int) $bytes,
+        ]));
+
+        return $this->ok([
+            'baiduSettings' => $this->baiduSettingsView($this->configs()),
+            'generated' => [
+                'count' => count($entries),
+                'size' => (int) $bytes,
+                'url' => $settings['siteUrl'] . '/sitemap.xml',
+            ],
+        ]);
+    }
+
     /** 百度普通收录推送：逐篇请求官方接口，才能精确回写每篇文章的推送状态 */
     public function pushBaidu()
     {
@@ -988,11 +1103,70 @@ class Api extends BaseController
     {
         $baidu = is_array($configs['baidu'] ?? null) ? $configs['baidu'] : [];
         $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
+        $siteUrl = rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/');
         return [
             'configured' => $this->decryptSecret(trim((string) ($baidu['token'] ?? '')), self::SECRET_DOMAIN_BAIDU) !== '',
-            'siteUrl' => rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/'),
+            'siteUrl' => $siteUrl,
             'updatedAt' => (string) ($baidu['updatedAt'] ?? ''),
+            'sitemap' => $this->baiduSitemapView($configs, $siteUrl),
         ];
+    }
+
+    /** sitemap 配置与生成结果：文件存在时才回传可访问地址 */
+    private function baiduSitemapView(array $configs, string $siteUrl): array
+    {
+        $stored = is_array($configs['baidu_sitemap'] ?? null) ? $configs['baidu_sitemap'] : [];
+        $config = $this->normalizeSitemapConfig([], $stored);
+        $path = root_path() . 'public' . DIRECTORY_SEPARATOR . 'sitemap.xml';
+        return array_merge($config, [
+            'generatedAt' => (string) ($stored['generatedAt'] ?? ''),
+            'url' => $siteUrl !== '' && file_exists($path) ? $siteUrl . '/sitemap.xml' : '',
+            'count' => (int) ($stored['count'] ?? 0),
+            'size' => (int) ($stored['size'] ?? 0),
+        ]);
+    }
+
+    /** sitemap 表单归一化：缺省值只在首次保存时写入，后续沿用已存配置 */
+    private function normalizeSitemapConfig(array $payload, array $stored = []): array
+    {
+        $changefreq = trim((string) ($payload['changefreq'] ?? ($stored['changefreq'] ?? 'weekly')));
+        if (!in_array($changefreq, self::SITEMAP_CHANGEFREQ, true)) {
+            $changefreq = 'weekly';
+        }
+
+        $rawPriority = $payload['priority'] ?? ($stored['priority'] ?? 0.8);
+        if (!is_numeric($rawPriority)) {
+            $rawPriority = 0.8;
+        }
+        $priority = round((float) $rawPriority, 1);
+        $priority = min(1.0, max(0.1, $priority));
+
+        return [
+            'changefreq' => $changefreq,
+            'priority' => (float) number_format($priority, 1, '.', ''),
+            'includeCate' => ($payload['includeCate'] ?? ($stored['includeCate'] ?? true)) === true,
+            'includeTag' => ($payload['includeTag'] ?? ($stored['includeTag'] ?? false)) === true,
+            'includePages' => ($payload['includePages'] ?? ($stored['includePages'] ?? true)) === true,
+        ];
+    }
+
+    /** 生成标准 urlset XML；loc 走 XML 转义，priority 固定一位小数 */
+    private function buildSitemapXml(array $entries, string $changefreq): string
+    {
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>' . PHP_EOL;
+        $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . PHP_EOL;
+        foreach ($entries as $entry) {
+            $xml .= '  <url>' . PHP_EOL;
+            $xml .= '    <loc>' . htmlspecialchars((string) $entry['loc'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</loc>' . PHP_EOL;
+            if ((string) ($entry['lastmod'] ?? '') !== '') {
+                $xml .= '    <lastmod>' . htmlspecialchars((string) $entry['lastmod'], ENT_XML1, 'UTF-8') . '</lastmod>' . PHP_EOL;
+            }
+            $xml .= '    <changefreq>' . htmlspecialchars($changefreq, ENT_XML1, 'UTF-8') . '</changefreq>' . PHP_EOL;
+            $xml .= '    <priority>' . number_format((float) $entry['priority'], 1, '.', '') . '</priority>' . PHP_EOL;
+            $xml .= '  </url>' . PHP_EOL;
+        }
+        $xml .= '</urlset>' . PHP_EOL;
+        return $xml;
     }
 
     /** 百度推送清单：站点地址来自系统设置，已推送状态来自 bs_config.baidu_push */

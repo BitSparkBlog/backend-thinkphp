@@ -320,6 +320,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `POST` | `/api/ai/write` | AI 编写（需 JWT），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
 | `PUT` | `/api/admin/baidu/token` | 保存百度站长 Token（需 JWT），body `{ token, clearToken? }`；`clearToken=true` 优先，AES-256-GCM 加密写入 `bs_config.baidu`，明文不回显 |
 | `POST` | `/api/admin/baidu/push` | 手动 / 批量推送文章（需 JWT），body `{ ids: string[], force? }`；仅已发布文章可推送，默认跳过已推送，成功记录写入 `bs_config.baidu_push` |
+| `PUT` | `/api/admin/baidu/sitemap` | 保存 sitemap 设置（需 JWT），body `{ changefreq, priority, includeCate, includeTag, includePages }`；写入 `bs_config.baidu_sitemap` |
+| `POST` | `/api/admin/baidu/sitemap/generate` | 按已保存设置生成 `public/sitemap.xml`（需 JWT），返回链接数、文件大小与可访问地址 |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `home-bg` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
 | `GET` | `/image/:path` | 公开访问图片；页面内嵌加载直出原图，单独打开链接时按水印配置叠加返回；`path` 为 `<type>/<uuid>.<ext>` |
@@ -355,6 +357,14 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - 推送链接为 `<siteUrl>/article/<文章 UUID>`；仅 `status=published` 文章可推送，单次最多 50 篇。
 - 成功记录按文章 ID 存于 `bs_config.baidu_push`，不会新增数据表；已推送文章默认跳过，后台「重新推送」传 `force=true`。
 - 返回逐篇结果 `results` 与刷新后的 `articles`，前端据此显示「已推送」状态。
+
+#### Sitemap 设置与生成
+
+- `GET /api/admin/baidu` 的 `baiduSettings.sitemap` 返回当前设置与生成结果；设置保存在 `bs_config.baidu_sitemap`，**无需执行 SQL**。
+- 可配置项：`changefreq`（always / hourly / daily / weekly / monthly / yearly / never）、`priority`（文章优先级 0.1 ~ 1.0）、`includeCate`、`includeTag`、`includePages`。
+- 生成时只收录 `status=published` 文章；首页固定 priority 1.0，静态页 0.6，分类页 0.7，标签页 0.5，文章使用配置值。
+- 文件写入 `public/sitemap.xml`，访问地址为 `<siteUrl>/sitemap.xml`；`public` 目录必须可写。该文件已加入 `.gitignore`，运行时生成，不入库。
+- 生成结果（时间、链接数、文件大小）回写 `bs_config.baidu_sitemap`，重新生成会覆盖旧文件。
 
 ### 前台 section 清单
 

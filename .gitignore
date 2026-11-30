@@ -8,6 +8,7 @@ Thumbs.db
 /.vscode
 /vendor
 /public/uploads
+/public/sitemap.xml
 /storage
 /.settings
 /.buildpath
