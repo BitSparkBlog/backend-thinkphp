@@ -9,6 +9,8 @@ Route::put('api/config/brand', 'api/saveBrand');
 Route::put('api/config/site', 'api/saveSite');
 Route::put('api/config/settings', 'api/saveSettings');
 Route::put('api/config/ai', 'api/saveAiSettings');
+Route::put('api/admin/baidu/token', 'api/saveBaiduToken');
+Route::post('api/admin/baidu/push', 'api/pushBaidu');
 Route::put('api/article/:id/seo', 'api/saveArticleSeo');
 Route::put('api/article/:id/top', 'api/setArticleTop');
 Route::post('api/article', 'api/createArticle');

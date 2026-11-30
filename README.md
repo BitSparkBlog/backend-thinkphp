@@ -318,6 +318,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `PUT` | `/api/config/site` | 保存网站设置（需 JWT），字段白名单：`title` / `subtitle` / `siteUrl` / `seoDescription` / `keywords` / `siteStartDate` / `icp` / `police` / `copyright` / `github` / `powered`；站点字段写入 `web_config`（`siteUrl` 供友链页本站信息展示），`siteStartDate` 写入 `bs_config.site_start_date`（格式 `YYYY-MM-DDTHH:mm`，兼容纯日期并补 `T00:00`，前台运行时间读此项），`icp` / `police` 写入 `beian[0]` / `beian[1].label`，`copyright` 写 `footer`、`github` 写 `social[GitHub].url`、`powered` 写 `powered`；`social` 数组完整替换 `web_config.social`（name/url/icon；`type=image` 时额外存 `image` 图片地址，缺省 link 兼容旧配置），`technologyList` 数组（name/icon）写入 `about_section.technology`；返回保存后的字段、完整 `webConfig` 与 `technologyList` |
 | `PUT` | `/api/config/settings` | 保存显示 / 互动 / 图片水印三组配置（需 JWT），body `{ groups: AdminSettingGroup[] }`；display 写 `theme`（`transition` 对应前端 `themeTransition`），interaction 写 `interaction`，watermark 写 `bs_config.watermark`；页脚信息已合并到 `/api/config/site`；返回保存后的 groups 与 webConfig |
 | `POST` | `/api/ai/write` | AI 编写（需 JWT），body `{ mode, prompt, title?, content? }`；`mode` 取 `outline` / `article` / `continue` / `polish`，服务端代理 OpenAI 兼容的 `/chat/completions`，返回 `{ content: "<Markdown>" }` |
+| `PUT` | `/api/admin/baidu/token` | 保存百度站长 Token（需 JWT），body `{ token, clearToken? }`；`clearToken=true` 优先，AES-256-GCM 加密写入 `bs_config.baidu`，明文不回显 |
+| `POST` | `/api/admin/baidu/push` | 手动 / 批量推送文章（需 JWT），body `{ ids: string[], force? }`；仅已发布文章可推送，默认跳过已推送，成功记录写入 `bs_config.baidu_push` |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `home-bg` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
 | `GET` | `/image/:path` | 公开访问图片；页面内嵌加载直出原图，单独打开链接时按水印配置叠加返回；`path` 为 `<type>/<uuid>.<ext>` |
@@ -346,6 +348,14 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - 同一 IP + 类型 60 秒内最多提交 10 次，超限返回 429。
 - 敏感词表在 `Api::isSpam()` 中集中维护。
 
+### 百度站长推送
+
+- `GET /api/admin/baidu` 返回 `baiduSettings`（仅 `configured` / `siteUrl` / `updatedAt`）与 `baiduArticles`。
+- Token 用 `JWT_SECRET` 派生的独立密钥加密，接口不回传明文；站点地址取 `web_config.siteUrl`，未配置时不能推送。
+- 推送链接为 `<siteUrl>/article/<文章 UUID>`；仅 `status=published` 文章可推送，单次最多 50 篇。
+- 成功记录按文章 ID 存于 `bs_config.baidu_push`，不会新增数据表；已推送文章默认跳过，后台「重新推送」传 `force=true`。
+- 返回逐篇结果 `results` 与刷新后的 `articles`，前端据此显示「已推送」状态。
+
 ### 前台 section 清单
 
 应用启动只请求 `base` 与 `shell`（全站壳层依赖），其余由对应页面各自请求：
@@ -365,7 +375,7 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 
 ### 后台 section 清单
 
-`dashboard` / `articles` / `categories` / `tags` / `comments` / `messages` / `albums` / `links` / `settings` / `slides` / `resume` / `profile` / `records` / `wall` / `fishpond` / `echoes` / `footprints` / `milestones` / `equipments` / `sponsors`，分别对应同名管理页面。
+`dashboard` / `articles` / `categories` / `tags` / `comments` / `messages` / `albums` / `links` / `settings` / `baidu` / `slides` / `resume` / `profile` / `records` / `wall` / `fishpond` / `echoes` / `footprints` / `milestones` / `equipments` / `sponsors`，分别对应同名管理页面。
 
 登录请求体：
 

@@ -12,6 +12,8 @@ use think\facade\Log;
 class Api extends BaseController
 {
     private const JWT_TTL = 604800;
+    private const SECRET_DOMAIN_AI = 'bitspark:ai:api-key:v1';
+    private const SECRET_DOMAIN_BAIDU = 'bitspark:baidu:token:v1';
 
     /** 图片上传类型 => 私有原图存储子目录 */
     private const UPLOAD_TYPES = [
@@ -366,6 +368,11 @@ class Api extends BaseController
                     'adminSettings' => $this->adminSettings($configs),
                     'adminAiSettings' => $this->aiSettingsView($configs),
                 ];
+            case 'baidu':
+                return [
+                    'baiduSettings' => $this->baiduSettingsView($configs),
+                    'baiduArticles' => $this->baiduArticles($configs),
+                ];
             case 'slides':
                 return ['swiper' => $configs['swiper'] ?? []];
             case 'resume':
@@ -603,7 +610,7 @@ class Api extends BaseController
             $cipher = '';
         } elseif (trim((string) ($payload['apiKey'] ?? '')) !== '') {
             try {
-                $cipher = $this->encryptAiKey(trim((string) $payload['apiKey']));
+                $cipher = $this->encryptSecret(trim((string) $payload['apiKey']), self::SECRET_DOMAIN_AI);
             } catch (\Throwable $e) {
                 return $this->fail($e->getMessage(), 500);
             }
@@ -630,6 +637,160 @@ class Api extends BaseController
             'baseUrl' => $baseUrl,
             'model' => $model,
         ]])]);
+    }
+
+    /** 保存百度站长 Token：加密写入 bs_config.baidu，明文不回传 */
+    public function saveBaiduToken()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $configs = $this->configs();
+        $stored = is_array($configs['baidu'] ?? null) ? $configs['baidu'] : [];
+        $cipher = (string) ($stored['token'] ?? '');
+        if (($payload['clearToken'] ?? false) === true) {
+            $cipher = '';
+        } elseif (trim((string) ($payload['token'] ?? '')) !== '') {
+            try {
+                $cipher = $this->encryptSecret(trim((string) $payload['token']), self::SECRET_DOMAIN_BAIDU);
+            } catch (\Throwable $e) {
+                return $this->fail($e->getMessage(), 500);
+            }
+        }
+
+        $this->setConfigValue('baidu', [
+            'token' => $cipher,
+            'updatedAt' => $cipher !== '' ? date('Y-m-d H:i:s') : '',
+        ]);
+        return $this->ok(['baiduSettings' => $this->baiduSettingsView($this->configs())]);
+    }
+
+    /** 百度普通收录推送：逐篇请求官方接口，才能精确回写每篇文章的推送状态 */
+    public function pushBaidu()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload) || !isset($payload['ids']) || !is_array($payload['ids'])) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $ids = [];
+        foreach ($payload['ids'] as $id) {
+            $id = trim((string) $id);
+            if ($id !== '' && !in_array($id, $ids, true)) {
+                $ids[] = $id;
+            }
+        }
+        if ($ids === []) {
+            return $this->fail('请选择要推送的文章');
+        }
+        if (count($ids) > 50) {
+            return $this->fail('单次最多推送 50 篇文章');
+        }
+
+        $configs = $this->configs();
+        $settings = $this->baiduSettingsView($configs);
+        $baidu = is_array($configs['baidu'] ?? null) ? $configs['baidu'] : [];
+        if (!$settings['configured']) {
+            return $this->fail('请先保存百度站长 Token', 503);
+        }
+        if ($settings['siteUrl'] === '') {
+            return $this->fail('请先在系统设置中填写站点地址', 503);
+        }
+        $token = $this->decryptSecret((string) ($baidu['token'] ?? ''), self::SECRET_DOMAIN_BAIDU);
+
+        $articleMap = array_column($this->baiduArticles($configs), null, 'id');
+        $pushRecords = is_array($configs['baidu_push'] ?? null) ? $configs['baidu_push'] : [];
+        $force = ($payload['force'] ?? false) === true;
+        $endpoint = 'https://data.zz.baidu.com/urls?site='
+            . rawurlencode($settings['siteUrl']) . '&token=' . rawurlencode($token);
+        $results = [];
+        $success = 0;
+        $failed = 0;
+        $skipped = 0;
+        $remain = null;
+
+        foreach ($ids as $id) {
+            $article = $articleMap[$id] ?? null;
+            if (!$article) {
+                $skipped++;
+                $results[] = ['id' => $id, 'status' => 'skipped', 'message' => '文章不存在或已删除'];
+                continue;
+            }
+            if ($article['status'] !== 'published') {
+                $skipped++;
+                $results[] = ['id' => $id, 'title' => $article['title'], 'status' => 'skipped', 'message' => '仅已发布文章可推送'];
+                continue;
+            }
+            if ($article['pushed'] && !$force) {
+                $skipped++;
+                $results[] = ['id' => $id, 'title' => $article['title'], 'status' => 'skipped', 'message' => '该文章已推送'];
+                continue;
+            }
+
+            [$raw, $error] = $this->httpPostText($endpoint, (string) $article['url']);
+            if ($error !== '') {
+                $failed++;
+                $results[] = ['id' => $id, 'title' => $article['title'], 'status' => 'failed', 'message' => $error];
+                continue;
+            }
+            $decoded = json_decode($raw, true);
+            if ((int) (is_array($decoded) ? ($decoded['success'] ?? 0) : 0) < 1) {
+                $message = '';
+                if (is_array($decoded)) {
+                    $message = trim((string) ($decoded['message'] ?? ''));
+                    if ($message === '' && is_array($decoded['error'] ?? null)) {
+                        $message = trim((string) ($decoded['error']['message'] ?? ''));
+                    }
+                    if ($message === '' && is_string($decoded['error'] ?? null)) {
+                        $message = trim((string) $decoded['error']);
+                    }
+                }
+                $failed++;
+                $results[] = [
+                    'id' => $id,
+                    'title' => $article['title'],
+                    'status' => 'failed',
+                    'message' => $message !== '' ? mb_substr($message, 0, 160) : '百度未接收该链接',
+                ];
+                continue;
+            }
+
+            $now = date('Y-m-d H:i:s');
+            $pushRecords[$id] = ['url' => $article['url'], 'time' => $now];
+            if (is_array($decoded) && isset($decoded['remain'])) {
+                $remain = (int) $decoded['remain'];
+            }
+            $success++;
+            $results[] = [
+                'id' => $id,
+                'title' => $article['title'],
+                'status' => 'success',
+                'message' => '推送成功',
+                'pushedAt' => $now,
+            ];
+        }
+
+        if ($success > 0) {
+            $this->setConfigValue('baidu_push', $pushRecords);
+        }
+
+        return $this->ok([
+            'total' => count($ids),
+            'success' => $success,
+            'failed' => $failed,
+            'skipped' => $skipped,
+            'remain' => $remain,
+            'results' => $results,
+            'articles' => $this->baiduArticles($this->configs()),
+        ]);
     }
 
     /**
@@ -804,7 +965,7 @@ class Api extends BaseController
         $ai = is_array($configs['ai'] ?? null) ? $configs['ai'] : [];
         return [
             // 密文存在但无法解密（例如更换 JWT_SECRET）时按未配置处理，避免界面误报 READY
-            'configured' => $this->decryptAiKey(trim((string) ($ai['apiKey'] ?? ''))) !== '',
+            'configured' => $this->decryptSecret(trim((string) ($ai['apiKey'] ?? '')), self::SECRET_DOMAIN_AI) !== '',
             'baseUrl' => (string) ($ai['baseUrl'] ?? ''),
             'model' => (string) ($ai['model'] ?? ''),
         ];
@@ -816,23 +977,58 @@ class Api extends BaseController
         $configs = $this->configs();
         $ai = is_array($configs['ai'] ?? null) ? $configs['ai'] : [];
         return [
-            'apiKey' => $this->decryptAiKey((string) ($ai['apiKey'] ?? '')),
+            'apiKey' => $this->decryptSecret((string) ($ai['apiKey'] ?? ''), self::SECRET_DOMAIN_AI),
             'baseUrl' => trim((string) ($ai['baseUrl'] ?? '')),
             'model' => trim((string) ($ai['model'] ?? '')),
         ];
     }
 
+    /** 百度站长配置：只返回是否配置与站点地址，Token 始终留在服务端 */
+    private function baiduSettingsView(array $configs): array
+    {
+        $baidu = is_array($configs['baidu'] ?? null) ? $configs['baidu'] : [];
+        $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
+        return [
+            'configured' => $this->decryptSecret(trim((string) ($baidu['token'] ?? '')), self::SECRET_DOMAIN_BAIDU) !== '',
+            'siteUrl' => rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/'),
+            'updatedAt' => (string) ($baidu['updatedAt'] ?? ''),
+        ];
+    }
+
+    /** 百度推送清单：站点地址来自系统设置，已推送状态来自 bs_config.baidu_push */
+    private function baiduArticles(array $configs): array
+    {
+        $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
+        $siteUrl = rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/');
+        $pushed = is_array($configs['baidu_push'] ?? null) ? $configs['baidu_push'] : [];
+        $list = [];
+        foreach ($this->articleRows() as $article) {
+            $id = (string) $article['id'];
+            $record = is_array($pushed[$id] ?? null) ? $pushed[$id] : [];
+            $list[] = [
+                'id' => $id,
+                'title' => (string) $article['title'],
+                'url' => $siteUrl !== '' ? $siteUrl . '/article/' . rawurlencode($id) : '',
+                'date' => substr((string) ($article['createTime'] ?? ''), 0, 10),
+                'status' => (string) ($article['status'] ?? ''),
+                'pushed' => isset($pushed[$id]),
+                'pushedAt' => (string) ($record['time'] ?? ''),
+            ];
+        }
+        return $list;
+    }
+
     /** 加密密钥从服务端 JWT_SECRET 派生（域分离），不落库、不下发 */
-    private function aiEncryptionKey(): string
+    private function secretEncryptionKey(string $domain): string
     {
         $secret = trim((string) env('JWT_SECRET', ''));
-        return $secret === '' ? '' : hash_hmac('sha256', 'bitspark:ai:api-key:v1', $secret, true);
+        return $secret === '' ? '' : hash_hmac('sha256', $domain, $secret, true);
     }
 
     /** AES-256-GCM：base64(12 字节 IV + 16 字节 TAG + 密文) */
-    private function encryptAiKey(string $plain): string
+    private function encryptSecret(string $plain, string $domain): string
     {
-        $key = $this->aiEncryptionKey();
+        $key = $this->secretEncryptionKey($domain);
         if ($key === '' || !function_exists('openssl_encrypt')) {
             throw new \RuntimeException('服务端缺少加密环境（JWT_SECRET / openssl），无法保存密钥');
         }
@@ -845,9 +1041,9 @@ class Api extends BaseController
         return base64_encode($iv . $tag . $cipher);
     }
 
-    private function decryptAiKey(string $payload): string
+    private function decryptSecret(string $payload, string $domain): string
     {
-        $key = $this->aiEncryptionKey();
+        $key = $this->secretEncryptionKey($domain);
         if ($key === '' || $payload === '' || !function_exists('openssl_decrypt')) {
             return '';
         }
@@ -912,6 +1108,48 @@ class Api extends BaseController
         $raw = @file_get_contents($url, false, $context);
         if ($raw === false) {
             return ['', '无法连接 AI 服务'];
+        }
+        return [(string) $raw, ''];
+    }
+
+    /** 百度推送接口只接收纯文本 URL，每行一条 */
+    private function httpPostText(string $url, string $body): array
+    {
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_HTTPHEADER => ['Content-Type: text/plain; charset=utf-8'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => 12,
+            ]);
+            $raw = curl_exec($ch);
+            $error = curl_error($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($raw === false) {
+                return ['', $error !== '' ? mb_substr($error, 0, 160) : '无法连接百度推送服务'];
+            }
+            if ($status >= 400) {
+                return ['', '百度推送接口返回 HTTP ' . $status];
+            }
+            return [(string) $raw, ''];
+        }
+
+        $context = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: text/plain; charset=utf-8\r\n",
+                'content' => $body,
+                'timeout' => 12,
+                'ignore_errors' => true,
+            ],
+        ]);
+        $raw = @file_get_contents($url, false, $context);
+        if ($raw === false) {
+            return ['', '无法连接百度推送服务'];
         }
         return [(string) $raw, ''];
     }
@@ -2715,6 +2953,22 @@ class Api extends BaseController
             $result[$name] = $decoded;
         }
         return $result;
+    }
+
+    /** 配置表 KV 写入：存在则更新，不存在则补建 */
+    private function setConfigValue(string $name, array $value): void
+    {
+        $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (Db::name('config')->where('name', $name)->find()) {
+            Db::name('config')->where('name', $name)->update(['value' => $json]);
+        } else {
+            Db::name('config')->insert([
+                'id' => $this->uuid(),
+                'name' => $name,
+                'value' => $json,
+                'update_time' => date('Y-m-d H:i:s'),
+            ]);
+        }
     }
 
     /**
