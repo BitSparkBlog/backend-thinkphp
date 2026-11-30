@@ -501,55 +501,7 @@ class Api extends BaseController
     }
 
     /**
-     * AI 编写：服务端代理 OpenAI 兼容的 chat/completions。
-     * 接口地址 / 模型 / 密钥来自后台「系统设置 → AI 编写」；密钥加密存于数据库，
-     * 仅在服务端解密后用于请求上游，绝不下发前端。旧 .env 仅作迁移兜底。
-     */
-    public function aiWrite()
-    {
-        if ($error = $this->authError()) {
-            return $error;
-        }
-        $payload = json_decode((string) $this->request->getContent(), true);
-        if (!is_array($payload)) {
-            return $this->fail('请求数据格式错误');
-        }
-
-        $context = $this->resolveAiContext($payload);
-        if (isset($context['error'])) {
-            return $this->fail((string) $context['error'], (int) ($context['status'] ?? 400));
-        }
-        $model = $context['model'];
-
-        $body = json_encode([
-            'model' => $model,
-            'messages' => [
-                ['role' => 'system', 'content' => $context['system']],
-                ['role' => 'user', 'content' => $context['userText']],
-            ],
-            'temperature' => 0.7,
-            // 关闭思考模式：DeepSeek 当前模型默认开启思考，会先输出思维链再作答
-            'thinking' => ['type' => 'disabled'],
-            // Responses API 协议的开关（none = 关闭），兼容返回语义化事件的上游网关
-            'reasoning' => ['effort' => 'none'],
-            'stream' => false,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-        [$raw, $error] = $this->httpPostJson($context['baseUrl'] . '/chat/completions', (string) $body, $context['apiKey']);
-        if ($error !== '') {
-            return $this->fail('AI 服务请求失败：' . $error, 502);
-        }
-        $decoded = json_decode($raw, true);
-        $text = $decoded['choices'][0]['message']['content'] ?? '';
-        if (!is_string($text) || trim($text) === '') {
-            return $this->fail('AI 未返回内容', 502);
-        }
-
-        return $this->ok(['content' => $text]);
-    }
-
-    /**
-     * AI 编写（流式）：与 aiWrite 共用校验与配置，走 Responses API（/responses），
+     * AI 编写（流式）：复用 resolveAiContext 校验与配置，走 Responses API（/responses），
      * 代理上游 stream=true 的语义化 SSE 事件，把每个 output_text.delta 转成
      * 前端 delta 事件推送给编辑器。DeepSeek 仅 Responses API 模式支持流式。
      */
@@ -1626,78 +1578,6 @@ class Api extends BaseController
             substr($binary, 12, 16)
         );
         return $plain === false ? '' : $plain;
-    }
-
-    /** 把 cURL / stream 底层错误翻译成可读提示，同时保留原文便于排查配置问题 */
-    private function httpClientError(string $error): string
-    {
-        if ($error === '') {
-            return '请求失败';
-        }
-        $lower = strtolower($error);
-        if (strpos($lower, 'timed out') !== false || strpos($lower, 'timeout') !== false) {
-            return 'AI 服务响应超时（已等待 180 秒仍未返回完整内容）：' . $error;
-        }
-        if (strpos($lower, 'could not resolve host') !== false || strpos($lower, 'name or service not known') !== false) {
-            return 'AI 服务域名解析失败，请检查接口地址：' . $error;
-        }
-        if (strpos($lower, 'connection refused') !== false || strpos($lower, 'failed to connect') !== false) {
-            return '无法连接 AI 服务，请检查接口地址与网络：' . $error;
-        }
-        if (strpos($lower, 'ssl') !== false || strpos($lower, 'certificate') !== false) {
-            return 'AI 服务 HTTPS 证书校验失败：' . $error;
-        }
-        return mb_substr($error, 0, 200);
-    }
-
-    /** 发送 JSON POST：优先 cURL，缺失扩展时退回 stream */
-    private function httpPostJson(string $url, string $body, string $apiKey): array
-    {
-        if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            curl_setopt_array($ch, [
-                CURLOPT_POST => true,
-                CURLOPT_POSTFIELDS => $body,
-                CURLOPT_HTTPHEADER => [
-                    'Content-Type: application/json',
-                    'Authorization: Bearer ' . $apiKey,
-                ],
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_CONNECTTIMEOUT => 10,
-                CURLOPT_TIMEOUT => 180,
-            ]);
-            $raw = curl_exec($ch);
-            $error = curl_error($ch);
-            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-            if ($raw === false) {
-                return ['', $this->httpClientError($error !== '' ? $error : 'cURL 请求失败')];
-            }
-            if ($status >= 400) {
-                $decoded = json_decode((string) $raw, true);
-                $message = '';
-                if (is_array($decoded)) {
-                    $message = (string) ($decoded['error']['message'] ?? $decoded['message'] ?? '');
-                }
-                return ['', $message !== '' ? mb_substr($message, 0, 200) : 'HTTP ' . $status];
-            }
-            return [(string) $raw, ''];
-        }
-
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'POST',
-                'header' => "Content-Type: application/json\r\nAuthorization: Bearer {$apiKey}\r\n",
-                'content' => $body,
-                'timeout' => 180,
-                'ignore_errors' => true,
-            ],
-        ]);
-        $raw = @file_get_contents($url, false, $context);
-        if ($raw === false) {
-            return ['', '无法连接 AI 服务'];
-        }
-        return [(string) $raw, ''];
     }
 
     /** 按百度平台展示值保留协议 + 域名，去掉路径；site 参数不能 urlencode */

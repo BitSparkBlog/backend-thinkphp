@@ -20,10 +20,8 @@ Route::put('api/article/:id/top', 'api/setArticleTop');
 Route::post('api/article', 'api/createArticle');
 Route::put('api/article/:id', 'api/updateArticle');
 Route::delete('api/article/:id', 'api/deleteArticle');
-// 两条 AI 路由必须完全匹配：全局 route_complete_match=false 是前缀匹配，
-// 若不锁定，/api/ai/write 会抢先命中 /api/ai/write/stream 导致走成非流式一次性返回
+// AI 编写只保留流式接口；完全匹配避免全局前缀匹配误伤其他 /api/ai/write/* 路径
 Route::post('api/ai/write/stream', 'api/aiWriteStream')->completeMatch();
-Route::post('api/ai/write', 'api/aiWrite')->completeMatch();
 Route::post('api/upload/avatar', 'api/uploadAvatar');
 Route::post('api/upload/:type', 'api/uploadBrand');
 Route::post('api/cate', 'api/createCate');
