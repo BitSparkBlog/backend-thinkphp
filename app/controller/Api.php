@@ -828,8 +828,9 @@ class Api extends BaseController
         if ($site === '') {
             return $this->fail('系统设置中的站点地址无法解析出域名', 503);
         }
+        // site 必须按百度平台展示值原样提交；urlencode 会把 https:// 编码成 https%3A%2F%2F，导致 site init fail
         $endpoint = 'http://data.zz.baidu.com/urls?site='
-            . rawurlencode($site) . '&token=' . rawurlencode($token);
+            . $site . '&token=' . rawurlencode($token);
         $results = [];
         $success = 0;
         $failed = 0;
@@ -1290,16 +1291,17 @@ class Api extends BaseController
         return [(string) $raw, ''];
     }
 
-    /** 百度普通收录的 site 参数只接受域名，不带协议与路径 */
+    /** 按百度平台展示值保留协议 + 域名，去掉路径；site 参数不能 urlencode */
     private function baiduPushSite(string $siteUrl): string
     {
         $value = trim($siteUrl);
         if ($value === '') {
             return '';
         }
-        $host = parse_url($value, PHP_URL_HOST);
-        if (is_string($host) && $host !== '') {
-            return strtolower($host);
+        $parts = parse_url($value);
+        if (is_array($parts) && isset($parts['host'])) {
+            $scheme = isset($parts['scheme']) ? strtolower((string) $parts['scheme']) . '://' : '';
+            return $scheme . strtolower((string) $parts['host']);
         }
         // 兼容后台只填 www.example.com 这类不带协议的写法
         $value = (string) preg_replace('#^[a-z][a-z0-9+.-]*://#i', '', $value);
