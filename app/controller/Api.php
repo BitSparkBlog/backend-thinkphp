@@ -528,6 +528,10 @@ class Api extends BaseController
                 ['role' => 'user', 'content' => $context['userText']],
             ],
             'temperature' => 0.7,
+            // 关闭思考模式：DeepSeek 当前模型默认开启思考，会先输出思维链再作答
+            'thinking' => ['type' => 'disabled'],
+            // Responses API 协议的开关（none = 关闭），兼容返回语义化事件的上游网关
+            'reasoning' => ['effort' => 'none'],
             'stream' => false,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
@@ -571,6 +575,10 @@ class Api extends BaseController
                 ['role' => 'user', 'content' => $context['userText']],
             ],
             'temperature' => 0.7,
+            // 关闭思考模式：DeepSeek 当前模型默认开启思考，会先输出思维链再作答
+            'thinking' => ['type' => 'disabled'],
+            // Responses API 协议的开关（none = 关闭），兼容返回语义化事件的上游网关
+            'reasoning' => ['effort' => 'none'],
             'stream' => true,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
