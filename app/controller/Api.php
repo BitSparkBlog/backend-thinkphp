@@ -654,6 +654,7 @@ class Api extends BaseController
         $status = 0;
         $upstreamError = '';
         $emitted = false;
+        $nonStream = false;
         $clientGone = false;
         $lastBeat = microtime(true);
 
@@ -682,7 +683,7 @@ class Api extends BaseController
                 }
                 return 0;
             },
-            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$status, &$upstreamError, &$emitted, &$clientGone) {
+            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$status, &$upstreamError, &$emitted, &$nonStream, &$clientGone) {
                 $length = strlen($chunk);
                 if ($status >= 400) {
                     $upstreamError .= $chunk;
@@ -703,6 +704,10 @@ class Api extends BaseController
                     $decoded = json_decode($data, true);
                     if (!is_array($decoded)) {
                         continue;
+                    }
+                    // 上游忽略 stream=true 时返回一次性 JSON：仅标记，不做内容降级
+                    if (!$emitted && (isset($decoded['choices'][0]['message']['content']) || isset($decoded['data']['content']))) {
+                        $nonStream = true;
                     }
                     // 上游错误对象：{"error":{"message":"..."}}
                     if (isset($decoded['error'])) {
@@ -758,7 +763,9 @@ class Api extends BaseController
             return;
         }
         if (!$emitted) {
-            $this->streamError('AI 未返回流式内容，请确认上游接口支持 stream=true');
+            $this->streamError($nonStream
+                ? '上游接口返回了一次性内容，未开启流式输出，请更换支持 stream=true 的接口或模型'
+                : 'AI 未返回流式内容，请确认上游接口支持 stream=true');
             return;
         }
 
