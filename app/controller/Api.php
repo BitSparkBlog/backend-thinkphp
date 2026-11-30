@@ -824,7 +824,7 @@ class Api extends BaseController
         $articleMap = array_column($this->baiduArticles($configs), null, 'id');
         $pushRecords = is_array($configs['baidu_push'] ?? null) ? $configs['baidu_push'] : [];
         $force = ($payload['force'] ?? false) === true;
-        $endpoint = 'https://data.zz.baidu.com/urls?site='
+        $endpoint = 'http://data.zz.baidu.com/urls?site='
             . rawurlencode($settings['siteUrl']) . '&token=' . rawurlencode($token);
         $results = [];
         $success = 0;
