@@ -954,6 +954,24 @@ class Api extends BaseController
         return $this->ok(['baiduSettings' => $this->baiduSettingsView($this->configs())]);
     }
 
+    /** 动态 sitemap.xml：每次访问实时查询已发布文章并输出，无需 JWT */
+    public function sitemapXml()
+    {
+        $configs = $this->configs();
+        $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
+        $siteUrl = rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/');
+        if ($siteUrl === '') {
+            return response('Sitemap 不可用：请先在系统设置中填写站点地址', 503)
+                ->contentType('text/plain');
+        }
+        $stored = is_array($configs['baidu_sitemap'] ?? null) ? $configs['baidu_sitemap'] : [];
+        $config = $this->normalizeSitemapConfig([], $stored);
+        $entries = $this->buildSitemapEntries($config, $siteUrl);
+        $xml = $this->buildSitemapXml($entries, (string) $config['changefreq']);
+
+        return response($xml, 200)->contentType('application/xml');
+    }
+
     /** 生成 sitemap.xml：只收录已发布文章，文件写入 public/sitemap.xml */
     public function generateBaiduSitemap()
     {
@@ -969,9 +987,46 @@ class Api extends BaseController
 
         $stored = is_array($configs['baidu_sitemap'] ?? null) ? $configs['baidu_sitemap'] : [];
         $config = $this->normalizeSitemapConfig([], $stored);
+        $entries = $this->buildSitemapEntries($config, $settings['siteUrl']);
+        $xml = $this->buildSitemapXml($entries, (string) $config['changefreq']);
+        $path = root_path() . 'public' . DIRECTORY_SEPARATOR . 'sitemap.xml';
+        $dir = dirname($path);
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return $this->fail('public 目录不存在且无法创建', 500);
+        }
+        if (!is_writable($dir)) {
+            return $this->fail('public 目录不可写，无法生成 sitemap.xml', 500);
+        }
+        if (file_exists($path) && !is_writable($path)) {
+            return $this->fail('sitemap.xml 不可写，请检查文件权限', 500);
+        }
+        $bytes = file_put_contents($path, $xml, LOCK_EX);
+        if ($bytes === false) {
+            return $this->fail('sitemap.xml 写入失败', 500);
+        }
+
+        $this->setConfigValue('baidu_sitemap', array_merge($stored, $config, [
+            'generatedAt' => date('Y-m-d H:i:s'),
+            'count' => count($entries),
+            'size' => (int) $bytes,
+        ]));
+
+        return $this->ok([
+            'baiduSettings' => $this->baiduSettingsView($this->configs()),
+            'generated' => [
+                'count' => count($entries),
+                'size' => (int) $bytes,
+                'url' => $settings['siteUrl'] . '/sitemap.xml',
+            ],
+        ]);
+    }
+
+    /** 构建 sitemap URL 集合：已发布文章 + 按设置收录的首页/静态页/分类/标签 */
+    private function buildSitemapEntries(array $config, string $siteUrl): array
+    {
         $entries = [];
-        $add = function (string $path, string $lastmod, float $priority) use (&$entries, $settings): void {
-            $loc = $settings['siteUrl'] . $path;
+        $add = function (string $path, string $lastmod, float $priority) use (&$entries, $siteUrl): void {
+            $loc = $siteUrl . $path;
             $entries[$loc] = ['loc' => $loc, 'lastmod' => $lastmod, 'priority' => $priority];
         };
 
@@ -1009,37 +1064,7 @@ class Api extends BaseController
             );
         }
 
-        $xml = $this->buildSitemapXml($entries, (string) $config['changefreq']);
-        $path = root_path() . 'public' . DIRECTORY_SEPARATOR . 'sitemap.xml';
-        $dir = dirname($path);
-        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
-            return $this->fail('public 目录不存在且无法创建', 500);
-        }
-        if (!is_writable($dir)) {
-            return $this->fail('public 目录不可写，无法生成 sitemap.xml', 500);
-        }
-        if (file_exists($path) && !is_writable($path)) {
-            return $this->fail('sitemap.xml 不可写，请检查文件权限', 500);
-        }
-        $bytes = file_put_contents($path, $xml, LOCK_EX);
-        if ($bytes === false) {
-            return $this->fail('sitemap.xml 写入失败', 500);
-        }
-
-        $this->setConfigValue('baidu_sitemap', array_merge($stored, $config, [
-            'generatedAt' => date('Y-m-d H:i:s'),
-            'count' => count($entries),
-            'size' => (int) $bytes,
-        ]));
-
-        return $this->ok([
-            'baiduSettings' => $this->baiduSettingsView($this->configs()),
-            'generated' => [
-                'count' => count($entries),
-                'size' => (int) $bytes,
-                'url' => $settings['siteUrl'] . '/sitemap.xml',
-            ],
-        ]);
+        return $entries;
     }
 
     /** 百度普通收录推送：逐篇请求官方接口，才能精确回写每篇文章的推送状态 */
@@ -1456,15 +1481,14 @@ class Api extends BaseController
         ];
     }
 
-    /** sitemap 配置与生成结果：文件存在时才回传可访问地址 */
+    /** sitemap 配置与生成结果：动态入口由路由提供，站点地址配置后即可访问 */
     private function baiduSitemapView(array $configs, string $siteUrl): array
     {
         $stored = is_array($configs['baidu_sitemap'] ?? null) ? $configs['baidu_sitemap'] : [];
         $config = $this->normalizeSitemapConfig([], $stored);
-        $path = root_path() . 'public' . DIRECTORY_SEPARATOR . 'sitemap.xml';
         return array_merge($config, [
             'generatedAt' => (string) ($stored['generatedAt'] ?? ''),
-            'url' => $siteUrl !== '' && file_exists($path) ? $siteUrl . '/sitemap.xml' : '',
+            'url' => $siteUrl !== '' ? $siteUrl . '/sitemap.xml' : '',
             'count' => (int) ($stored['count'] ?? 0),
             'size' => (int) ($stored['size'] ?? 0),
         ]);

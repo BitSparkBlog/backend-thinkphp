@@ -1,6 +1,9 @@
 <?php
 use think\facade\Route;
 
+// 动态 sitemap：每次访问实时构建；Nginx/Apache 需把 /sitemap.xml 转给 PHP（见 README）
+Route::get('sitemap.xml', 'api/sitemapXml')->completeMatch();
+
 Route::post('api/login', 'api/login');
 Route::get('api/captcha', 'api/captcha');
 Route::get('api/me', 'api/me');

@@ -176,6 +176,11 @@ location ^~ /uploads/ {
     try_files $uri /index.php?s=$uri&$args;
 }
 
+# sitemap 动态入口：物理文件存在也必须转给 PHP，否则访问到的是旧快照
+location = /sitemap.xml {
+    rewrite ^/sitemap\.xml$ /index.php?s=/sitemap.xml last;
+}
+
 location / {
     try_files $uri $uri/ /index.php?s=$uri&$args;
 }
@@ -185,10 +190,11 @@ location / {
 
 - `$uri` 指向真实文件时（如 `/dist/assets/xxx.js`），Nginx 直接返回，不进入 PHP；其余请求交给 ThinkPHP 路由。
 - **`/image/`、`/uploads/` 下的图片是动态入口（加水印 / 读私有原图），物理文件在 `storage/uploads/` 不在 `public/`**，必须显式用 `^~` 前缀匹配转给 PHP。宝塔默认配置里的 `location ~ .*\.(gif|jpg|png...)$` 是正则 location，优先级高于普通 `location /`，会把带图片扩展名的请求拦下来直接返回 404。
+- **`/sitemap.xml` 是动态入口**：每次访问实时查询文章并输出 XML。由于 `public/sitemap.xml` 可能作为旧快照存在，`location /` 的 `try_files $uri` 会直接返回它而绕过 PHP，必须用 `location = /sitemap.xml` 精确匹配并 rewrite 给 `index.php`；改完 Nginx 配置需重载。
 - 本项目用 `Route::miss('index/index')` 把未匹配的 GET 请求回退到前端入口，保证 `/article/<uuid>` 等 SPA 内页直接刷新可用。
 - **务必删除站点「配置文件」里自带的 `error_page 404 /404.html;` 一行**：接口返回的 JSON 404 会被它重写成前端 HTML，前端拿不到错误说明。删后重载 Nginx。
 
-Apache 站点无需填写伪静态：`public/.htaccess` 已内置重写规则，但要确保 `mod_rewrite` 已启用且允许 `.htaccess` 覆盖。
+Apache 站点无需填写伪静态：`public/.htaccess` 已内置重写规则（含 sitemap 动态入口转发），但要确保 `mod_rewrite` 已启用且允许 `.htaccess` 覆盖。
 
 ### 7. 设置目录权限
 
@@ -324,7 +330,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `PUT` | `/api/admin/baidu/token` | 保存百度站长 Token（需 JWT），body `{ token, clearToken? }`；`clearToken=true` 优先，AES-256-GCM 加密写入 `bs_config.baidu`，明文不回显 |
 | `POST` | `/api/admin/baidu/push` | 手动 / 批量推送文章（需 JWT），body `{ ids: string[], force? }`；仅已发布文章可推送，默认跳过已推送，成功记录写入 `bs_config.baidu_push` |
 | `PUT` | `/api/admin/baidu/sitemap` | 保存 sitemap 设置（需 JWT），body `{ changefreq, priority, includeCate, includeTag, includePages }`；写入 `bs_config.baidu_sitemap` |
-| `POST` | `/api/admin/baidu/sitemap/generate` | 按已保存设置生成 `public/sitemap.xml`（需 JWT），返回链接数、文件大小与可访问地址 |
+| `GET` | `/sitemap.xml` | 动态 Sitemap（公开，无需 JWT）：每次访问实时查询已发布文章并按保存的设置输出 XML；需按「配置伪静态」把该路径转给 PHP |
+| `POST` | `/api/admin/baidu/sitemap/generate` | 按已保存设置生成 `public/sitemap.xml` 静态快照（需 JWT），返回链接数、文件大小与可访问地址；动态入口生效后该静态文件不再被访问 |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `home-bg` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
 | `GET` | `/image/:path` | 公开访问图片；页面内嵌加载直出原图，单独打开链接时按水印配置叠加返回；`path` 为 `<type>/<uuid>.<ext>` |
@@ -371,11 +378,12 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 
 #### Sitemap 设置与生成
 
+- **`/sitemap.xml` 是动态入口**：每次访问实时查询已发布文章并输出 XML，新建 / 编辑 / 删除文章后无需手动重新生成。前提是 Nginx / Apache 已把该路径转给 PHP（见「配置伪静态」），否则访问到的是 `public/sitemap.xml` 旧静态文件。
+- `changefreq`（后台「更新频率」）只是写入 XML 的 `<changefreq>` 字段、供搜索引擎参考的提示，**不控制生成时机**；选 `always / 每次访问` 不会让文件自动生成，动态入口才实现"每次访问实时生成"。
 - `GET /api/admin/baidu` 的 `baiduSettings.sitemap` 返回当前设置与生成结果；设置保存在 `bs_config.baidu_sitemap`，**无需执行 SQL**。
 - 可配置项：`changefreq`（always / hourly / daily / weekly / monthly / yearly / never）、`priority`（文章优先级 0.1 ~ 1.0）、`includeCate`、`includeTag`、`includePages`。
-- 生成时只收录 `status=published` 文章；首页固定 priority 1.0，静态页 0.6，分类页 0.7，标签页 0.5，文章使用配置值。
-- 文件写入 `public/sitemap.xml`，访问地址为 `<siteUrl>/sitemap.xml`；`public` 目录必须可写。该文件已加入 `.gitignore`，运行时生成，不入库。
-- 生成结果（时间、链接数、文件大小）回写 `bs_config.baidu_sitemap`，重新生成会覆盖旧文件。
+- 构建时只收录 `status=published` 文章；首页固定 priority 1.0，静态页 0.6，分类页 0.7，标签页 0.5，文章使用配置值。
+- 手动生成按钮仍可用：写入 `public/sitemap.xml` 静态快照，生成结果（时间、链接数、文件大小）回写 `bs_config.baidu_sitemap`。动态入口生效后该静态文件不再被访问，可删除；未生效时可临时兜底访问。
 
 ### 前台 section 清单
 
