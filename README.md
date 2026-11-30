@@ -29,11 +29,7 @@ app/
   middleware/Cors.php    跨域中间件
 config/                  应用、数据库、缓存等配置
 database/
-  bitspark.sql           最新表结构 + 管理员与配置种子数据
-  migration_watermark.sql       旧库补水印配置（幂等）
-  migration_cate_bg.sql         旧库补分类页深浅背景图字段（新建库可跳过）
-  migration_wall_status.sql     旧库补留言审核状态字段
-  migration_link_status.sql     旧库友链状态升级为字符串
+  bitspark.sql           最新表结构 + 管理员与配置种子数据（含全部分段配置与状态字段）
 route/app.php            API 路由注册
 app/common/WatermarkRenderer.php  GD 水印渲染器（Web/CLI 共用）
 scripts/watermark_render.php      Web 无 GD 时的 CLI 渲染入口
@@ -131,13 +127,7 @@ composer install --no-dev --optimize-autoloader
 
 点该数据库的「导入」，上传 `database/bitspark.sql`。导入后 `bs_admin_user` 会有 `admin`、`editor` 两个账号，初始口令均为 `admin123`，**登录后立即修改**。
 
-**旧库升级**：若此前已建库并导入过旧版 `bitspark.sql`，需按需补执行 `database/` 下的迁移脚本，否则对应后台功能会报「数据表字段不存在」：
-
-```bash
-mysql -u root -p bitspark < database/migration_cate_bg.sql      # 分类保存报 fields not exists:[bg_light]
-mysql -u root -p bitspark < database/migration_wall_status.sql  # 留言审核状态
-mysql -u root -p bitspark < database/migration_link_status.sql  # 友链审核状态
-```
+**旧库升级**：仓库只保留最新 `bitspark.sql`，不提供增量迁移脚本。已建旧库若报「数据表字段不存在」（如 `fields not exists:[bg_light]`），需用最新 SQL 重建库并迁移数据，或按报错自行 `ALTER TABLE` 补列。
 
 ### 4. 配置 .env
 
@@ -398,7 +388,7 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - 配置：站点配置、关于我分段、简历分段
 - 统计：后台动态日志、月度访问统计
 
-`bs_config.watermark` 保存图片水印配置。旧库可执行 `mysql -u root -p bitspark < database/migration_watermark.sql` 幂等补默认值；即使不执行，后台首次保存「图片水印」时也会自动写入。
+`bs_config.watermark` 保存图片水印配置，`database/bitspark.sql` 已含默认值；旧库缺该配置时，后台首次保存「图片水印」会自动写入。
 
 控制台的流量趋势直接读取 `bs_traffic_stat`，最近动态直接读取 `bs_admin_log`；指标卡仍由业务表实时聚合，不使用前端虚拟数据。
 
