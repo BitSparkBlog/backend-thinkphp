@@ -613,11 +613,13 @@ class Api extends BaseController
             : rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
         $model = $ai['model'] !== '' ? $ai['model'] : trim((string) env('AI_MODEL', 'deepseek-chat'));
 
+        // 统一输出约束：只返回可直接落库的 Markdown 原文，结尾不附加任何非正文内容
+        $outputRule = '只输出可直接使用的 Markdown 原文，不要用代码块把整篇内容包裹起来（正文内部必要的代码块除外）；结尾不要添加任何修饰词、结语、总结或解释性文字，输出完正文即停止。';
         $system = match ($mode) {
-            'outline' => '你是技术博客编辑。根据标题和写作要求输出 Markdown 格式的文章大纲，使用 ## / ### 标题和 - 列表，不要写完整段落，不要包裹代码块，不要解释。',
-            'continue' => '你是资深技术博客作者。根据已有正文和写作要求续写后续内容，保持文风与 Markdown 结构一致。只输出续写部分，不要重复已有内容，不要包裹代码块，不要解释。',
-            'polish' => '你是资深技术编辑。润色改写给定正文，修正语病、提升表达与结构，保留原有 Markdown 结构和代码块。只输出润色后的完整正文，不要包裹代码块，不要解释。',
-            default => '你是资深技术博客作者。根据标题和写作要求写一篇完整中文 Markdown 文章，包含引言、正文分节和总结。只输出 Markdown 正文，不要包裹代码块，不要解释。',
+            'outline' => '你是技术博客编辑。根据标题和写作要求输出 Markdown 格式的文章大纲，使用 ## / ### 标题和 - 列表，不要写完整段落。' . $outputRule,
+            'continue' => '你是资深技术博客作者。根据已有正文和写作要求续写后续内容，保持文风与 Markdown 结构一致，只输出续写部分，不要重复已有内容。' . $outputRule,
+            'polish' => '你是资深技术编辑。润色改写给定正文，修正语病、提升表达与结构，保留原有 Markdown 结构和代码块，只输出润色后的完整正文。' . $outputRule,
+            default => '你是资深技术博客作者。根据标题和写作要求写一篇完整中文 Markdown 文章，包含引言和正文分节。' . $outputRule,
         };
         $userText = "文章标题：{$title}\n写作要求：{$prompt}";
         if ($content !== '') {
