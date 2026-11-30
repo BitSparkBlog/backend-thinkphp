@@ -29,8 +29,11 @@ app/
   middleware/Cors.php    跨域中间件
 config/                  应用、数据库、缓存等配置
 database/
-  bitspark.sql           26 张表结构 + 管理员与配置种子数据
-  migration_watermark.sql 旧库补水印配置（幂等）
+  bitspark.sql           最新表结构 + 管理员与配置种子数据
+  migration_watermark.sql       旧库补水印配置（幂等）
+  migration_cate_bg.sql         旧库补分类页深浅背景图字段（新建库可跳过）
+  migration_wall_status.sql     旧库补留言审核状态字段
+  migration_link_status.sql     旧库友链状态升级为字符串
 route/app.php            API 路由注册
 app/common/WatermarkRenderer.php  GD 水印渲染器（Web/CLI 共用）
 scripts/watermark_render.php      Web 无 GD 时的 CLI 渲染入口
@@ -127,6 +130,14 @@ composer install --no-dev --optimize-autoloader
 宝塔 →「数据库」→「添加数据库」：数据库名 `bitspark`，用户名/密码自定义，字符集选 `utf8mb4` / `utf8mb4_unicode_ci`。
 
 点该数据库的「导入」，上传 `database/bitspark.sql`。导入后 `bs_admin_user` 会有 `admin`、`editor` 两个账号，初始口令均为 `admin123`，**登录后立即修改**。
+
+**旧库升级**：若此前已建库并导入过旧版 `bitspark.sql`，需按需补执行 `database/` 下的迁移脚本，否则对应后台功能会报「数据表字段不存在」：
+
+```bash
+mysql -u root -p bitspark < database/migration_cate_bg.sql      # 分类保存报 fields not exists:[bg_light]
+mysql -u root -p bitspark < database/migration_wall_status.sql  # 留言审核状态
+mysql -u root -p bitspark < database/migration_link_status.sql  # 友链审核状态
+```
 
 ### 4. 配置 .env
 
