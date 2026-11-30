@@ -428,7 +428,9 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - 编辑器强制走 `/api/ai/write/stream` 流式输出：上游 `stream=true`，服务端透传两种流式协议——Chat Completions 的 `choices[].delta.content`，以及 Responses API 的 `event: response.output_text.delta`（`data: {"delta":"..."}`）；统一转成前端 `event: delta`。响应头带 `X-Accel-Buffering: no`，Nginx / PHP-FPM 需关闭缓冲才能实时到浏览器。无一次性 JSON 兜底：上游未返回 delta 帧时会明确报错，不会降级为整段输出。
 - 请求体已关闭思考模式（DeepSeek 当前模型默认开启思考）：同时发送 `thinking: {"type":"disabled"}`（Chat Completions 协议）与 `reasoning: {"effort":"none"}`（Responses API 协议），避免先输出思维链再作答带来的慢速与额外 token 消耗；非流式接口同样关闭。
 - 服务端已解除 PHP `max_execution_time` 限制，并在等待上游首字期间每 10 秒发一条 SSE 注释心跳（前端忽略），避免长时间无数据被 nginx 判为读超时。
-- 流式事件同时兼容两种格式：OpenAI Chat Completions 的 `choices[].delta.content`，以及 Responses API 语义化事件 `response.output_text.delta` 的 `delta` 字段（部分上游网关在 `/chat/completions` 端点也会返回后者）。Responses 以 `response.completed / incomplete / failed` 结束（无 `[DONE]`），`response.failed` 会转成明确错误。若上游忽略 `stream=true` 只返回一次性 JSON，编辑器会提示对应错误，不会显示正文。非流式的 `/api/ai/write` 接口仅作独立 API 保留，编辑器不使用。
+- **流式请求走 Responses API**：DeepSeek 仅 Responses 模式支持流式，编辑器请求发往 `/responses`（不是 `/chat/completions`），请求体为 `instructions`（系统提示）+ `input`（用户内容）+ `stream: true` + `reasoning: {"effort":"none"}`（关思考）。后台接口地址填 `https://api.deepseek.com/v1` 时会自动去掉 `/v1` 再拼 `/responses`，最终为 `https://api.deepseek.com/responses`。
+- 流式事件兼容两种格式：Responses 语义化事件 `response.output_text.delta` 的 `delta` 字段，以及 Chat Completions 的 `choices[].delta.content`（兼容其他 OpenAI 兼容网关）。Responses 以 `response.completed / incomplete / failed` 结束（无 `[DONE]`），`response.failed` 会转成明确错误。若上游未返回 delta 帧，编辑器会提示对应错误，不会降级为整段输出。非流式的 `/api/ai/write` 仍走 `/chat/completions`，仅作独立 API 保留，编辑器不使用。
+- 模型名用 `deepseek-flash`（Responses API 支持）；`deepseek-v4-pro` 也支持 Responses。若用不支持 Responses 的模型，编辑器会报上游错误。
 
 ### AI 编写超时配置
 

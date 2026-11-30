@@ -549,8 +549,9 @@ class Api extends BaseController
     }
 
     /**
-     * AI 编写（流式）：与 aiWrite 共用校验与配置，代理上游 stream=true 的
-     * chat/completions，把每个 delta 以 SSE 推送给编辑器。
+     * AI 编写（流式）：与 aiWrite 共用校验与配置，走 Responses API（/responses），
+     * 代理上游 stream=true 的语义化 SSE 事件，把每个 output_text.delta 转成
+     * 前端 delta 事件推送给编辑器。DeepSeek 仅 Responses API 模式支持流式。
      */
     public function aiWriteStream()
     {
@@ -568,22 +569,24 @@ class Api extends BaseController
             return $this->fail((string) $context['error'], (int) ($context['status'] ?? 400));
         }
 
+        // Responses API 请求体：system 提示走 instructions，用户内容走 input；
+        // reasoning.effort=none 关闭思考（DeepSeek Responses API 的关思考参数）
         $body = json_encode([
             'model' => $context['model'],
-            'messages' => [
-                ['role' => 'system', 'content' => $context['system']],
-                ['role' => 'user', 'content' => $context['userText']],
-            ],
-            'temperature' => 0.7,
-            // 关闭思考模式：DeepSeek 当前模型默认开启思考，会先输出思维链再作答
-            'thinking' => ['type' => 'disabled'],
-            // Responses API 协议的开关（none = 关闭），兼容返回语义化事件的上游网关
+            'instructions' => $context['system'],
+            'input' => $context['userText'],
             'reasoning' => ['effort' => 'none'],
             'stream' => true,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
+        $baseUrl = $context['baseUrl'];
+        // 后台若按旧规填到 /v1，Responses 端点只需一层 /responses
+        if (substr($baseUrl, -3) === '/v1') {
+            $baseUrl = substr($baseUrl, 0, -3);
+        }
+
         $this->streamProxy(
-            $context['baseUrl'] . '/chat/completions',
+            $baseUrl . '/responses',
             (string) $body,
             $context['apiKey']
         );
