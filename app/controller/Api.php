@@ -1570,6 +1570,28 @@ class Api extends BaseController
         return $plain === false ? '' : $plain;
     }
 
+    /** 把 cURL / stream 底层错误翻译成可读提示，同时保留原文便于排查配置问题 */
+    private function httpClientError(string $error): string
+    {
+        if ($error === '') {
+            return '请求失败';
+        }
+        $lower = strtolower($error);
+        if (strpos($lower, 'timed out') !== false || strpos($lower, 'timeout') !== false) {
+            return 'AI 服务响应超时（已等待 180 秒仍未返回完整内容）：' . $error;
+        }
+        if (strpos($lower, 'could not resolve host') !== false || strpos($lower, 'name or service not known') !== false) {
+            return 'AI 服务域名解析失败，请检查接口地址：' . $error;
+        }
+        if (strpos($lower, 'connection refused') !== false || strpos($lower, 'failed to connect') !== false) {
+            return '无法连接 AI 服务，请检查接口地址与网络：' . $error;
+        }
+        if (strpos($lower, 'ssl') !== false || strpos($lower, 'certificate') !== false) {
+            return 'AI 服务 HTTPS 证书校验失败：' . $error;
+        }
+        return mb_substr($error, 0, 200);
+    }
+
     /** 发送 JSON POST：优先 cURL，缺失扩展时退回 stream */
     private function httpPostJson(string $url, string $body, string $apiKey): array
     {
@@ -1584,14 +1606,14 @@ class Api extends BaseController
                 ],
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_CONNECTTIMEOUT => 10,
-                CURLOPT_TIMEOUT => 90,
+                CURLOPT_TIMEOUT => 180,
             ]);
             $raw = curl_exec($ch);
             $error = curl_error($ch);
             $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
             curl_close($ch);
             if ($raw === false) {
-                return ['', $error !== '' ? $error : 'cURL 请求失败'];
+                return ['', $this->httpClientError($error !== '' ? $error : 'cURL 请求失败')];
             }
             if ($status >= 400) {
                 $decoded = json_decode((string) $raw, true);
@@ -1609,7 +1631,7 @@ class Api extends BaseController
                 'method' => 'POST',
                 'header' => "Content-Type: application/json\r\nAuthorization: Bearer {$apiKey}\r\n",
                 'content' => $body,
-                'timeout' => 90,
+                'timeout' => 180,
                 'ignore_errors' => true,
             ],
         ]);
