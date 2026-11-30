@@ -913,6 +913,88 @@ class Api extends BaseController
         ]);
     }
 
+    /** 公开：查询当前访客对文章的点赞状态与最新计数 */
+    public function articleLikeState(string $id)
+    {
+        $visitorId = trim((string) $this->request->get('visitorId', ''));
+        if (!$this->validVisitorId($visitorId)) {
+            return $this->fail('访客标识无效');
+        }
+        $row = $this->findArticleRow($id);
+        if ($row === []) {
+            return $this->fail('文章不存在', 404);
+        }
+        return $this->ok($this->articleLikeResult($id, $visitorId, $row));
+    }
+
+    /** 公开：点赞 / 取消点赞，同一访客幂等；状态写 bs_config，不新增表 */
+    public function toggleArticleLike(string $id)
+    {
+        $row = $this->findArticleRow($id);
+        if ($row === []) {
+            return $this->fail('文章不存在', 404);
+        }
+        if (($row['status'] ?? '') !== 'published') {
+            return $this->fail('仅已发布文章可点赞', 403);
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $visitorId = trim((string) ($payload['visitorId'] ?? ''));
+        $action = (string) ($payload['action'] ?? 'like');
+        if (!$this->validVisitorId($visitorId)) {
+            return $this->fail('访客标识无效');
+        }
+        if (!in_array($action, ['like', 'unlike'], true)) {
+            return $this->fail('点赞操作无效');
+        }
+
+        $configs = $this->configs();
+        $likes = is_array($configs['article_like'] ?? null) ? $configs['article_like'] : [];
+        $visitors = is_array($likes[$id] ?? null) ? array_values($likes[$id]) : [];
+        $liked = in_array($visitorId, $visitors, true);
+        $likeCount = max(0, (int) ($row['like_count'] ?? 0));
+
+        if ($action === 'like' && !$liked) {
+            $visitors[] = $visitorId;
+            $liked = true;
+            $likeCount += 1;
+        } elseif ($action === 'unlike' && $liked) {
+            $visitors = array_values(array_filter($visitors, fn($item) => $item !== $visitorId));
+            $liked = false;
+            $likeCount = max(0, $likeCount - 1);
+        }
+
+        $likes[$id] = $visitors;
+        $this->setConfigValue('article_like', $likes);
+        Db::name('article')->where('id', $id)->update(['like_count' => $likeCount]);
+
+        return $this->ok([
+            'articleId' => $id,
+            'liked' => $liked,
+            'likeCount' => $likeCount,
+        ]);
+    }
+
+    private function articleLikeResult(string $id, string $visitorId, ?array $row = null): array
+    {
+        $row = $row ?? $this->findArticleRow($id);
+        $configs = $this->configs();
+        $likes = is_array($configs['article_like'] ?? null) ? $configs['article_like'] : [];
+        $visitors = is_array($likes[$id] ?? null) ? array_values($likes[$id]) : [];
+        return [
+            'articleId' => $id,
+            'liked' => in_array($visitorId, $visitors, true),
+            'likeCount' => max(0, (int) ($row['like_count'] ?? 0)),
+        ];
+    }
+
+    private function validVisitorId(string $visitorId): bool
+    {
+        return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $visitorId) === 1;
+    }
+
     /**
      * 保存文章 SEO：写入 bs_article.config，不新增列。
      * 前台 description 留空时回退 abstract，因此这里允许两个字段都为空。

@@ -312,6 +312,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `POST` | `/api/wall` | 访客提交留言（**无需 JWT**），body `{ name, content, avatar?, site? }`，返回 `{ id, status }` |
 | `POST` | `/api/link` | 访客申请友链（**无需 JWT**），body `{ name, url, avatar?, description?, email? }`，`url` 须为 http(s) 绝对地址，返回 `{ id, status }` |
 | `POST` | `/api/login` | 管理员登录，需携带验证码，返回 JWT |
+| `GET` | `/api/article/:id/like?visitorId=<uuid>` | 查询访客点赞状态与最新计数（**无需 JWT**），返回 `{ articleId, liked, likeCount }` |
+| `POST` | `/api/article/:id/like` | 点赞 / 取消点赞（**无需 JWT**），body `{ visitorId, action: "like" \| "unlike" }`；同一访客幂等，返回 `{ articleId, liked, likeCount }` |
 | `GET` | `/api/me` | 校验 `Authorization: Bearer <token>`，返回当前令牌信息 |
 | `PUT` | `/api/config/profile` | 保存统一个人资料（需 JWT），字段白名单：姓名、头像、年龄、职位、角色、所在地、邮箱、GitHub、电话、签名、简介、标签、MBTI、家的经度 `homeLongitude` 与纬度 `homeLatitude`（供足迹地图飞线起点使用，经度 -180~180、纬度 -90~90，允许传空值清空） |
 | `PUT` | `/api/config/brand` | 保存品牌标识（需 JWT），字段白名单：`logo` / `logoDark` / `favicon` |
@@ -349,6 +351,13 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 - 前台所有 section 只输出 `status = approved` 的记录，待审与垃圾内容不会提前泄露；后台 section 保留全量。
 - 同一 IP + 类型 60 秒内最多提交 10 次，超限返回 429。
 - 敏感词表在 `Api::isSpam()` 中集中维护。
+
+### 文章点赞
+
+- 访客首次进入文章页时由浏览器生成本地 UUID 作为 `visitorId`，查询接口返回该访客是否已赞及数据库最新计数。
+- 点赞 / 取消均通过同一 POST 接口切换，服务端按 `visitorId` 幂等处理；重复点赞不会重复计数，取消后计数不会低于 0。
+- 已赞访客列表按文章 ID 存在 `bs_config.article_like`，计数仍写 `bs_article.like_count`；**无需执行 SQL**，不新增数据表。
+- 仅 `status = published` 文章可点赞；未登录访客清除浏览器本地数据后会视为新访客。
 
 ### 百度站长推送
 

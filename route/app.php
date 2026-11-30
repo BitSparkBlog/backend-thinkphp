@@ -13,6 +13,8 @@ Route::put('api/admin/baidu/token', 'api/saveBaiduToken');
 Route::put('api/admin/baidu/sitemap', 'api/saveBaiduSitemap');
 Route::post('api/admin/baidu/sitemap/generate', 'api/generateBaiduSitemap');
 Route::post('api/admin/baidu/push', 'api/pushBaidu');
+Route::get('api/article/:id/like', 'api/articleLikeState');
+Route::post('api/article/:id/like', 'api/toggleArticleLike');
 Route::put('api/article/:id/seo', 'api/saveArticleSeo');
 Route::put('api/article/:id/top', 'api/setArticleTop');
 Route::post('api/article', 'api/createArticle');
