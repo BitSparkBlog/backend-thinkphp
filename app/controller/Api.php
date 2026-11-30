@@ -655,6 +655,7 @@ class Api extends BaseController
         $upstreamError = '';
         $emitted = false;
         $nonStream = false;
+        $eventName = '';
         $clientGone = false;
         $lastBeat = microtime(true);
 
@@ -683,7 +684,7 @@ class Api extends BaseController
                 }
                 return 0;
             },
-            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$status, &$upstreamError, &$emitted, &$nonStream, &$clientGone) {
+            CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$buffer, &$status, &$upstreamError, &$emitted, &$nonStream, &$eventName, &$clientGone) {
                 $length = strlen($chunk);
                 if ($status >= 400) {
                     $upstreamError .= $chunk;
@@ -694,7 +695,15 @@ class Api extends BaseController
                 while (($pos = strpos($buffer, "\n")) !== false) {
                     $line = trim(substr($buffer, 0, $pos));
                     $buffer = substr($buffer, $pos + 1);
-                    if ($line === '' || strpos($line, 'data:') !== 0) {
+                    if ($line === '') {
+                        continue;
+                    }
+                    // Responses API 用 event: 行标识事件类型，记下来供 data 无 type 字段时使用
+                    if (strpos($line, 'event:') === 0) {
+                        $eventName = trim(substr($line, 6));
+                        continue;
+                    }
+                    if (strpos($line, 'data:') !== 0) {
                         continue;
                     }
                     $data = trim(substr($line, 5));
@@ -705,17 +714,31 @@ class Api extends BaseController
                     if (!is_array($decoded)) {
                         continue;
                     }
-                    // 上游忽略 stream=true 时返回一次性 JSON：仅标记，不做内容降级
-                    if (!$emitted && (isset($decoded['choices'][0]['message']['content']) || isset($decoded['data']['content']))) {
-                        $nonStream = true;
-                    }
-                    // 上游错误对象：{"error":{"message":"..."}}
+                    // 上游错误对象：{"error":{"message":"..."}} 或 Responses 的 response.failed
                     if (isset($decoded['error'])) {
                         $message = $decoded['error']['message'] ?? '';
                         $upstreamError .= is_string($message) ? $message : '';
                         continue;
                     }
-                    $delta = $decoded['choices'][0]['delta']['content'] ?? '';
+                    $type = (string) ($decoded['type'] ?? $eventName);
+                    if ($type === 'response.failed') {
+                        $message = (string) ($decoded['response']['error']['message'] ?? '');
+                        $upstreamError .= $message !== '' ? $message : 'AI 流式生成失败';
+                        continue;
+                    }
+                    // 上游忽略 stream=true 时返回一次性 JSON：仅标记，不做内容降级
+                    if (!$emitted && (isset($decoded['choices'][0]['message']['content']) || isset($decoded['data']['content']))) {
+                        $nonStream = true;
+                    }
+                    // 兼容两种流式协议：
+                    // - Chat Completions: choices[0].delta.content
+                    // - Responses API: type=response.output_text.delta 时的 delta 字段
+                    $delta = '';
+                    if (isset($decoded['choices'][0]['delta']['content'])) {
+                        $delta = $decoded['choices'][0]['delta']['content'];
+                    } elseif ($type === 'response.output_text.delta' && isset($decoded['delta'])) {
+                        $delta = $decoded['delta'];
+                    }
                     if (!is_string($delta) || $delta === '') {
                         continue;
                     }
