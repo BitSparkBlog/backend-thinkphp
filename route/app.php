@@ -30,8 +30,9 @@ Route::delete('api/article/:id', 'api/deleteArticle');
 Route::post('api/ai/write/stream', 'api/aiWriteStream')->completeMatch();
 Route::post('api/upload/avatar', 'api/uploadAvatar');
 Route::post('api/upload/:type', 'api/uploadBrand');
-// 访客头像库：公开取随机头像；后台批量上传/删除须先注册，避免被通配路由截获
+// 访客头像库：公开取绑定头像/换头像；后台批量上传/删除须先注册，避免被通配路由截获
 Route::get('api/guest-avatars', 'api/guestAvatars')->completeMatch();
+Route::post('api/guest-avatars/select', 'api/selectGuestAvatar')->completeMatch();
 Route::post('api/admin/guest-avatars/upload', 'api/uploadGuestAvatars');
 Route::delete('api/admin/guest-avatars/:id', 'api/deleteGuestAvatar');
 Route::post('api/cate', 'api/createCate');

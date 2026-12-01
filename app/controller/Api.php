@@ -1918,12 +1918,17 @@ class Api extends BaseController
 
         $status = $this->initialStatus('commentReview', $content);
         $id = $this->uuid();
+        // 头像以服务端 IP 绑定为准，保证与访客预览一致；头像库为空时回退前端值
+        $avatar = $this->boundGuestAvatar($this->guestAvatarList());
+        if ($avatar === '') {
+            $avatar = mb_substr((string) ($payload['avatar'] ?? ''), 0, 255);
+        }
         Db::name('comment')->insert([
             'id' => $id,
             'article_id' => $articleId,
             'parent_id' => (string) ($payload['parentId'] ?? '') ?: null,
             'nickname' => mb_substr($nickname, 0, 64),
-            'avatar' => mb_substr((string) ($payload['avatar'] ?? ''), 0, 255),
+            'avatar' => $avatar,
             'email' => mb_substr((string) ($payload['email'] ?? ''), 0, 128),
             'site' => mb_substr((string) ($payload['site'] ?? ''), 0, 255),
             'address' => $this->clientIp(),
@@ -1955,11 +1960,16 @@ class Api extends BaseController
 
         $status = $this->initialStatus('messageReview', $content);
         $id = $this->uuid();
+        // 头像以服务端 IP 绑定为准，保证与访客预览一致；头像库为空时回退前端值
+        $avatar = $this->boundGuestAvatar($this->guestAvatarList());
+        if ($avatar === '') {
+            $avatar = mb_substr((string) ($payload['avatar'] ?? ''), 0, 255);
+        }
         Db::name('wall')->insert([
             'id' => $id,
             'name' => mb_substr($name, 0, 64),
             'content' => $content,
-            'avatar' => mb_substr((string) ($payload['avatar'] ?? ''), 0, 255),
+            'avatar' => $avatar,
             'site' => mb_substr((string) ($payload['site'] ?? ''), 0, 255),
             'address' => $this->clientIp(),
             'status' => $status,
@@ -2556,12 +2566,68 @@ class Api extends BaseController
         return $this->saveUploadedImage('avatar');
     }
 
-    /** 访客头像库：公开读取，前端随机取一张用于评论/留言 */
+    /** 访客头像库：按 IP 绑定访客头像，同一访客稳定用同一张 */
     public function guestAvatars()
     {
         $avatars = $this->guestAvatarList();
-        $random = $avatars ? $avatars[array_rand($avatars)]['url'] : '';
-        return $this->ok(['list' => $avatars, 'random' => $random]);
+        $avatar = $this->boundGuestAvatar($avatars);
+        return $this->ok(['list' => $avatars, 'avatar' => $avatar, 'random' => $avatar]);
+    }
+
+    /** 访客主动换头像：仅在头像库内选择，写入当前 IP 的绑定 */
+    public function selectGuestAvatar()
+    {
+        $payload = json_decode((string) $this->request->getContent(), true);
+        $url = is_array($payload) ? trim((string) ($payload['url'] ?? '')) : '';
+        $avatars = $this->guestAvatarList();
+        $urls = array_column($avatars, 'url');
+        if ($url === '' || !in_array($url, $urls, true)) {
+            return $this->fail('头像不存在于头像库', 400);
+        }
+        $this->bindGuestAvatar($url);
+        return $this->ok(['avatar' => $url]);
+    }
+
+    /**
+     * 取当前 IP 绑定的头像：已绑定且仍在库内则复用，否则从库中随机分配并落库。
+     * 头像库为空或绑定头像被删时返回空串，由调用方回退原有头像规则。
+     */
+    private function boundGuestAvatar(array $avatars): string
+    {
+        if (!$avatars) {
+            return '';
+        }
+        $urls = array_column($avatars, 'url');
+        $bindings = $this->guestAvatarBindings();
+        $key = md5($this->clientIp());
+        $bound = trim((string) ($bindings[$key] ?? ''));
+        if ($bound !== '' && in_array($bound, $urls, true)) {
+            return $bound;
+        }
+        $random = $avatars[array_rand($avatars)]['url'];
+        $this->bindGuestAvatar($random);
+        return $random;
+    }
+
+    /** 写入当前 IP 的头像绑定，顺带清理头像库中已不存在的旧绑定 */
+    private function bindGuestAvatar(string $url): void
+    {
+        $bindings = $this->guestAvatarBindings();
+        $valid = array_column($this->guestAvatarList(), 'url');
+        foreach ($bindings as $key => $stored) {
+            if (!is_string($stored) || !in_array($stored, $valid, true)) {
+                unset($bindings[$key]);
+            }
+        }
+        $bindings[md5($this->clientIp())] = $url;
+        $this->setConfigValue('guest_avatar_bindings', $bindings);
+    }
+
+    /** IP => 头像地址绑定表，键用 md5(ip) 避免明文落库 */
+    private function guestAvatarBindings(): array
+    {
+        $raw = $this->configs()['guest_avatar_bindings'] ?? [];
+        return is_array($raw) ? $raw : [];
     }
 
     /** 后台批量上传访客头像：写入私有存储后追加到头像库配置 */
