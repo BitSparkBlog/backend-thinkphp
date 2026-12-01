@@ -2662,6 +2662,11 @@ class Api extends BaseController
     /** 提交时取访客头像：token 优先，IP 兜底，均无则用前端传值 */
     private function visitorAvatar(string $fallback): string
     {
+        // 管理员身份提交：头像以服务端个人资料设置为准，不套用同 IP 访客档案
+        $auth = (string) $this->request->header('Authorization', '');
+        if (str_starts_with($auth, 'Bearer ') && $this->verifyToken(substr($auth, 7))) {
+            return $this->profileAvatar();
+        }
         $row = $this->visitorFromToken();
         if ($row === []) {
             $found = Db::name('visitor')->where('ip_hash', md5($this->clientIp()))->whereNull('delete_time')->order('create_time desc')->find();
