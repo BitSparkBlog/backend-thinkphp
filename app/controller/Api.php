@@ -24,6 +24,7 @@ class Api extends BaseController
     /** 图片上传类型 => 私有原图存储子目录 */
     private const UPLOAD_TYPES = [
         'avatar' => 'avatar',
+        'guest-avatar' => 'guest-avatar',
         'logo' => 'logo',
         'logo-dark' => 'logo-dark',
         'favicon' => 'favicon',
@@ -2555,6 +2556,99 @@ class Api extends BaseController
         return $this->saveUploadedImage('avatar');
     }
 
+    /** 访客头像库：公开读取，前端随机取一张用于评论/留言 */
+    public function guestAvatars()
+    {
+        $avatars = $this->guestAvatarList();
+        $random = $avatars ? $avatars[array_rand($avatars)]['url'] : '';
+        return $this->ok(['list' => $avatars, 'random' => $random]);
+    }
+
+    /** 后台批量上传访客头像：写入私有存储后追加到头像库配置 */
+    public function uploadGuestAvatars()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $files = $this->request->file('files');
+        if (!$files) {
+            return $this->fail('请选择要上传的图片');
+        }
+        if (!is_array($files)) {
+            $files = [$files];
+        }
+        if (count($files) > 50) {
+            return $this->fail('单次最多上传 50 张头像');
+        }
+
+        $avatars = $this->guestAvatarList();
+        $added = [];
+        $errors = [];
+        foreach ($files as $file) {
+            if (!$file instanceof \think\File || !$file->isValid()) {
+                $errors[] = '存在无效文件，已跳过';
+                continue;
+            }
+            $response = $this->saveUploadedImage('guest-avatar', $file);
+            $payload = $response->getData();
+            if (!is_array($payload) || (int) ($payload['code'] ?? 0) !== 0) {
+                $errors[] = is_array($payload) ? (string) ($payload['message'] ?? '上传失败') : '上传失败';
+                continue;
+            }
+            $url = (string) ($payload['data']['url'] ?? '');
+            if ($url === '') {
+                continue;
+            }
+            $item = ['id' => $this->uuid(), 'url' => $url];
+            $avatars[] = $item;
+            $added[] = $item;
+        }
+
+        if (!$added) {
+            return $this->fail($errors[0] ?? '没有可用的图片');
+        }
+        $this->setConfigValue('guest_avatars', $avatars);
+        return $this->ok([
+            'list' => $avatars,
+            'added' => count($added),
+            'errors' => $errors,
+        ]);
+    }
+
+    /** 后台删除单个访客头像（只移除配置引用，不删除物理文件） */
+    public function deleteGuestAvatar(string $id)
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $avatars = $this->guestAvatarList();
+        $next = array_values(array_filter($avatars, static fn(array $item): bool => $item['id'] !== $id));
+        if (count($next) === count($avatars)) {
+            return $this->fail('头像不存在', 404);
+        }
+        $this->setConfigValue('guest_avatars', $next);
+        return $this->ok(['id' => $id]);
+    }
+
+    /** 头像库归一化：仅接受本站 /image/ 地址，避免配置被注入外部资源 */
+    private function guestAvatarList(): array
+    {
+        $raw = $this->configs()['guest_avatars'] ?? [];
+        if (!is_array($raw)) {
+            return [];
+        }
+        $avatars = [];
+        foreach ($raw as $item) {
+            $url = is_array($item) ? trim((string) ($item['url'] ?? '')) : trim((string) $item);
+            if (!preg_match('#^/image/[a-z0-9-]+/[a-f0-9-]{36}\.(jpg|jpeg|png|webp|gif)$#i', $url)) {
+                continue;
+            }
+            $id = is_array($item) ? trim((string) ($item['id'] ?? '')) : '';
+            $avatars[] = ['id' => $id !== '' ? $id : md5($url), 'url' => $url];
+        }
+        return $avatars;
+    }
+
     /** 通用图片上传：avatar / logo / logo-dark / favicon */
     public function uploadBrand(string $type)
     {
@@ -2594,9 +2688,9 @@ class Api extends BaseController
         return $this->ok($result);
     }
 
-    private function saveUploadedImage(string $dirName)
+    private function saveUploadedImage(string $dirName, $file = null)
     {
-        $file = $this->request->file('file');
+        $file ??= $this->request->file('file');
         if (!$file || is_array($file) || !$file->isValid()) {
             return $this->fail('请选择要上传的图片');
         }
