@@ -176,9 +176,9 @@ location ^~ /uploads/ {
     try_files $uri /index.php?s=$uri&$args;
 }
 
-# sitemap 动态入口：物理文件存在也必须转给 PHP，否则访问到的是旧快照
-location = /sitemap.xml {
-    rewrite ^/sitemap\.xml$ /index.php?s=/sitemap.xml last;
+# sitemap 动态入口：索引与分页物理文件存在也必须转给 PHP，否则访问到旧快照
+location ~ ^/sitemap[^/]*\.xml$ {
+    rewrite ^/(sitemap[^/]*\.xml)$ /index.php?s=/$1 last;
 }
 
 location / {
@@ -190,7 +190,7 @@ location / {
 
 - `$uri` 指向真实文件时（如 `/dist/assets/xxx.js`），Nginx 直接返回，不进入 PHP；其余请求交给 ThinkPHP 路由。
 - **`/image/`、`/uploads/` 下的图片是动态入口（加水印 / 读私有原图），物理文件在 `storage/uploads/` 不在 `public/`**，必须显式用 `^~` 前缀匹配转给 PHP。宝塔默认配置里的 `location ~ .*\.(gif|jpg|png...)$` 是正则 location，优先级高于普通 `location /`，会把带图片扩展名的请求拦下来直接返回 404。
-- **`/sitemap.xml` 是动态入口**：每次访问实时查询文章并输出 XML。由于 `public/sitemap.xml` 可能作为旧快照存在，`location /` 的 `try_files $uri` 会直接返回它而绕过 PHP，必须用 `location = /sitemap.xml` 精确匹配并 rewrite 给 `index.php`；改完 Nginx 配置需重载。
+- **`/sitemap.xml` 及 `/sitemap-{tag|cate|article}-{page}.xml` 均为动态入口**：每次访问实时查询并输出 XML。由于 `public/` 下可能存在旧快照，`location /` 的 `try_files $uri` 会直接返回它们而绕过 PHP，必须用 `location ~ ^/sitemap[^/]*\.xml$` 匹配并 rewrite 给 `index.php`；改完 Nginx 配置需重载。
 - 本项目用 `Route::miss('index/index')` 把未匹配的 GET 请求回退到前端入口，保证 `/article/<uuid>` 等 SPA 内页直接刷新可用。
 - **务必删除站点「配置文件」里自带的 `error_page 404 /404.html;` 一行**：接口返回的 JSON 404 会被它重写成前端 HTML，前端拿不到错误说明。删后重载 Nginx。
 
@@ -329,9 +329,10 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `POST` | `/api/ai/write/stream` | AI 编写流式接口（需 JWT），body 同上；以 `text/event-stream` 逐帧返回 `event: delta`（`data: {"content":"..."}`）、`event: error`（`data: {"message":"..."}`）、`event: done`；编辑器逐块写入，首字前显示「AI 正在思考中」 |
 | `PUT` | `/api/admin/baidu/token` | 保存百度站长 Token（需 JWT），body `{ token, clearToken? }`；`clearToken=true` 优先，AES-256-GCM 加密写入 `bs_config.baidu`，明文不回显 |
 | `POST` | `/api/admin/baidu/push` | 手动 / 批量推送文章（需 JWT），body `{ ids: string[], force? }`；仅已发布文章可推送，默认跳过已推送，成功记录写入 `bs_config.baidu_push` |
-| `PUT` | `/api/admin/baidu/sitemap` | 保存 sitemap 设置（需 JWT），body `{ changefreq, priority, includeCate, includeTag, includePages }`；写入 `bs_config.baidu_sitemap` |
-| `GET` | `/sitemap.xml` | 动态 Sitemap（公开，无需 JWT）：每次访问实时查询已发布文章并按保存的设置输出 XML；需按「配置伪静态」把该路径转给 PHP |
-| `POST` | `/api/admin/baidu/sitemap/generate` | 按已保存设置生成 `public/sitemap.xml` 静态快照（需 JWT），返回链接数、文件大小与可访问地址；动态入口生效后该静态文件不再被访问 |
+| `PUT` | `/api/admin/baidu/sitemap` | 保存 sitemap 设置（需 JWT），body `{ perPage, includeCate, includeTag, includePages }`；写入 `bs_config.baidu_sitemap` |
+| `GET` | `/sitemap.xml` | 动态 Sitemap 索引（公开，无需 JWT）：含首页 URL 与标签/分类/文章子 sitemap 引用，每次访问实时构建 |
+| `GET` | `/sitemap-<type>-<page>.xml` | 动态子 sitemap（公开，无需 JWT），`type` 取 `tag` / `cate` / `article`，`page` 从 1 开始，每页条数由 `perPage` 决定 |
+| `POST` | `/api/admin/baidu/sitemap/generate` | 按已保存设置生成 `sitemap.xml` 与全部分页静态快照到 `public/`（需 JWT），返回链接总数、总大小与索引地址；动态入口生效后这些静态文件不再被访问 |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `home-bg` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
 | `GET` | `/image/:path` | 公开访问图片；页面内嵌加载直出原图，单独打开链接时按水印配置叠加返回；`path` 为 `<type>/<uuid>.<ext>` |
@@ -378,12 +379,14 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 
 #### Sitemap 设置与生成
 
-- **`/sitemap.xml` 是动态入口**：每次访问实时查询已发布文章并输出 XML，新建 / 编辑 / 删除文章后无需手动重新生成。前提是 Nginx / Apache 已把该路径转给 PHP（见「配置伪静态」），否则访问到的是 `public/sitemap.xml` 旧静态文件。
-- `changefreq`（后台「更新频率」）只是写入 XML 的 `<changefreq>` 字段、供搜索引擎参考的提示，**不控制生成时机**；选 `always / 每次访问` 不会让文件自动生成，动态入口才实现"每次访问实时生成"。
+- **索引 + 分页结构**：`sitemap.xml` 为 `sitemapindex`，直接包含首页 URL（以及可选静态页），并引用三组子 sitemap：`sitemap-tag-N.xml`（`/tags` 与标签页）、`sitemap-cate-N.xml`（分类页）、`sitemap-article-N.xml`（已发布文章）。子 sitemap 是标准 `urlset`，只输出 `loc` 与 `lastmod`，不含 `changefreq` / `priority`。
+- **注意**：标准 `sitemapindex` 协议只允许 `<sitemap>` 子元素，此处按要求在索引中直接写入 `<url>`（首页）属于非标准混合格式，部分搜索引擎可能报错或忽略该 `<url>`；若需要完全合规，应把首页拆到独立的 `sitemap-home.xml` 子 sitemap 中。
+- **每页链接数 `perPage`**：默认 1000，范围 1 ~ 50000；每组按此值拆分为多页，索引中列出全部分页地址。
+- **动态入口**：`/sitemap.xml` 与 `/sitemap-<type>-<page>.xml` 均在访问时实时构建，新建 / 编辑 / 删除文章后无需手动生成。前提是 Nginx / Apache 已把 `sitemap*.xml` 转给 PHP（见「配置伪静态」），否则访问到的是 `public/` 下的旧静态文件。
 - `GET /api/admin/baidu` 的 `baiduSettings.sitemap` 返回当前设置与生成结果；设置保存在 `bs_config.baidu_sitemap`，**无需执行 SQL**。
-- 可配置项：`changefreq`（always / hourly / daily / weekly / monthly / yearly / never）、`priority`（文章优先级 0.1 ~ 1.0）、`includeCate`、`includeTag`、`includePages`。
-- 构建时只收录 `status=published` 文章；首页固定 priority 1.0，静态页 0.6，分类页 0.7，标签页 0.5，文章使用配置值。
-- 手动生成按钮仍可用：写入 `public/sitemap.xml` 静态快照，生成结果（时间、链接数、文件大小）回写 `bs_config.baidu_sitemap`。动态入口生效后该静态文件不再被访问，可删除；未生效时可临时兜底访问。
+- 可配置项：`perPage`、`includeCate`、`includeTag`、`includePages`；旧的 `changefreq` / `priority` 已移除。
+- 构建时只收录 `status=published` 文章，`lastmod` 取文章更新时间（缺省用创建时间）的日期部分。
+- 手动生成按钮仍可用：写入 `sitemap.xml` 与全部分页到 `public/` 作为静态快照，并按新的 `perPage` 清理残留旧分页；生成结果（时间、链接总数、总大小）回写 `bs_config.baidu_sitemap`。动态入口生效后这些静态文件不再被访问，可删除。
 
 ### 前台 section 清单
 

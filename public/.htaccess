@@ -2,8 +2,8 @@
   Options +FollowSymlinks -Multiviews
   RewriteEngine On
 
-  # sitemap 动态入口：物理文件存在时也要交给 PHP，每次访问实时生成
-  RewriteRule ^sitemap\.xml$ index.php?s=/sitemap.xml [QSA,L]
+  # sitemap 动态入口：索引与所有分页均交给 PHP，每次访问实时生成
+  RewriteRule ^(sitemap[^/]*\.xml)$ index.php?s=/$1 [QSA,L]
 
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteCond %{REQUEST_FILENAME} !-f
