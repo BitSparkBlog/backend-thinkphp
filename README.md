@@ -127,14 +127,6 @@ composer install --no-dev --optimize-autoloader
 
 点该数据库的「导入」，上传 `database/bitspark.sql`。导入后 `bs_admin_user` 会有 `admin`、`editor` 两个账号，初始口令均为 `admin123`，**登录后立即修改**。
 
-**旧库升级**：仓库只保留最新 `bitspark.sql`，不提供增量迁移脚本。已建旧库若报「数据表字段不存在」（如 `fields not exists:[bg_light]`），需用最新 SQL 重建库并迁移数据，或按报错自行 `ALTER TABLE` 补列。
-
-分类首页显示开关新增了 `bs_cate.show_on_home` 列，旧库须先执行以下语句再保存分类（新库导入 `bitspark.sql` 已含该列）：
-
-```sql
-ALTER TABLE `bs_cate` ADD COLUMN `show_on_home` tinyint(4) NOT NULL DEFAULT 1 COMMENT '是否在首页分类入口显示 1是 0否' AFTER `status`;
-```
-
 ### 4. 配置 .env
 
 在项目根目录 `/www/wwwroot/bitspark/.env` 创建配置（宝塔文件管理器新建，或终端 `nano .env`）：
