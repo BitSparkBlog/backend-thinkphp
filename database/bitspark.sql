@@ -204,6 +204,7 @@ CREATE TABLE `bs_cate`  (
   `sort` int(11) NOT NULL DEFAULT 0,
   `article_count` int(10) UNSIGNED NOT NULL DEFAULT 0,
   `status` tinyint(4) NOT NULL DEFAULT 1 COMMENT '1 启用 0 隐藏',
+  `show_on_home` tinyint(4) NOT NULL DEFAULT 1 COMMENT '是否在首页分类入口显示 1是 0否',
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `delete_time` datetime NULL DEFAULT NULL,

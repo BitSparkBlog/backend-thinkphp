@@ -2976,6 +2976,7 @@ class Api extends BaseController
             'sort' => (int) Db::name('cate')->whereNull('delete_time')->max('sort') + 1,
             'article_count' => 0,
             'status' => $payload['status'],
+            'show_on_home' => $payload['showOnHome'],
             'create_time' => $now,
             'update_time' => $now,
         ]);
@@ -3010,6 +3011,7 @@ class Api extends BaseController
             'bg_light' => $payload['bgLight'],
             'bg_dark' => $payload['bgDark'],
             'status' => $payload['status'],
+            'show_on_home' => $payload['showOnHome'],
             'update_time' => date('Y-m-d H:i:s'),
         ]);
 
@@ -3340,6 +3342,7 @@ class Api extends BaseController
             'bgLight' => $this->normalizeCateBg((string) ($payload['bgLight'] ?? '')),
             'bgDark' => $this->normalizeCateBg((string) ($payload['bgDark'] ?? '')),
             'status' => ($payload['status'] ?? 'active') === 'hidden' ? 0 : 1,
+            'showOnHome' => ($payload['showOnHome'] ?? true) === false ? 0 : 1,
         ];
     }
 
@@ -3378,6 +3381,7 @@ class Api extends BaseController
             'bgDark' => (string) ($row['bg_dark'] ?? ''),
             'count' => (int) ($row['article_count'] ?? 0),
             'status' => (int) ($row['status'] ?? 1) === 1 ? 'active' : 'hidden',
+            'showOnHome' => (int) ($row['show_on_home'] ?? 1) === 1,
         ];
     }
 
@@ -3634,6 +3638,7 @@ class Api extends BaseController
             'bgDark' => (string) ($row['bg_dark'] ?? ''),
             'articleCount' => (int) $row['article_count'],
             'order' => (int) $row['sort'],
+            'showOnHome' => (int) ($row['show_on_home'] ?? 1) === 1,
         ];
     }
 
