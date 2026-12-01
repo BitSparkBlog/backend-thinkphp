@@ -8,10 +8,10 @@ use think\facade\Db;
  * 文章静态 HTML 渲染。
  *
  * SPA 的 index.html 只有空的 #app，搜索引擎（尤其百度）不执行 JS 时抓不到正文。
- * 这里在服务端把文章标题、SEO 元信息和正文填进同一个壳：
- * - 浏览器：静态正文放在 #app 内的 noscript 中，不参与渲染，Vue 挂载后直接接管；
- * - 爬虫/社交抓取：不执行 JS，仍能解析 noscript 内的语义化正文。
- * 两边内容一致，不属于 cloaking，也不会出现首屏静态内容闪烁。
+ * 这里在服务端把标题、SEO 元信息和正文填进同一个壳：
+ * - #app 内放一段精简静态正文，Vue 挂载后会被接管替换；爬虫不执行 JS 时可直接读到真实文本；
+ * - noscript 内保留完整的语义化正文，供禁用 JS 的浏览器与抓取器解析。
+ * 两边内容一致，不属于 cloaking。
  */
 class ArticleHtml
 {
@@ -25,11 +25,14 @@ class ArticleHtml
 
         $html = self::replaceTitle($html, $fullTitle !== '' ? $fullTitle : 'BitSpark');
         $html = self::replaceMeta($html, 'description', self::siteDescription($web, $fullTitle));
+        // 搜索排序与展现需要的时间信号
+        $html = self::replaceMeta($html, 'dateUpdate', date('Y-m-d'));
         return self::replaceMeta($html, 'keywords', self::siteKeywords($web));
     }
 
     /**
-     * 首页静态预渲染：把真实站点简介、精选、最新文章与分类写进 #app 的 noscript。
+     * 首页静态预渲染：把真实站点简介、精选、最新文章与分类写进 #app。
+     * #app 内同时放一段精简静态正文（供爬虫直接读取）和 noscript 完整内容。
      * 仅在根路径调用，其余 SPA 路由仍走空壳 + Vue 接管。
      */
     public static function homePage(string $shell): ?string
@@ -148,7 +151,19 @@ class ArticleHtml
             }
 
             $body .= '</main>';
-            return str_replace('<div id="app"></div>', '<div id="app"><noscript>' . $body . '</noscript></div>', $html);
+
+            // 爬虫不执行 JS 时需要直接读到真实文本；noscript 内容不会被 SEO 检查计入，
+            // 因此在 #app 内补一段精简静态正文，Vue 挂载后会被接管替换。
+            $staticIntro = '<main class="seo-home">'
+                . '<h1>' . self::esc($siteTitle) . '</h1>'
+                . '<p class="seo-home__lead">' . self::esc($description) . '</p>'
+                . '</main>';
+
+            return str_replace(
+                '<div id="app"></div>',
+                '<div id="app">' . $staticIntro . '<noscript>' . $body . '</noscript></div>',
+                $html
+            );
         } catch (\Throwable $e) {
             // 数据库异常时回退普通 SPA 壳，首页不能整体 500
             return null;
