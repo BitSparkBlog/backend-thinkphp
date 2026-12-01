@@ -30,9 +30,8 @@ Route::delete('api/article/:id', 'api/deleteArticle');
 Route::post('api/ai/write/stream', 'api/aiWriteStream')->completeMatch();
 Route::post('api/upload/avatar', 'api/uploadAvatar');
 Route::post('api/upload/:type', 'api/uploadBrand');
-// 访客头像库：公开取绑定头像/换头像；后台批量上传/删除须先注册，避免被通配路由截获
+// 访客头像库：公开读取；后台批量上传/删除须先注册，避免被通配路由截获
 Route::get('api/guest-avatars', 'api/guestAvatars')->completeMatch();
-Route::post('api/guest-avatars/select', 'api/selectGuestAvatar')->completeMatch();
 Route::post('api/admin/guest-avatars/upload', 'api/uploadGuestAvatars');
 Route::delete('api/admin/guest-avatars/:id', 'api/deleteGuestAvatar');
 Route::post('api/cate', 'api/createCate');
@@ -46,6 +45,9 @@ Route::get('uploads/:path', 'api/serveImage')->pattern(['path' => '[\w\-\.\/]+']
 Route::put('api/admin/about', 'api/saveAbout');
 Route::put('api/admin/resume', 'api/saveResume');
 Route::put('api/admin/slides', 'api/saveSlides');
+// 访客身份：独立 bs_visitor 表 + scope=visitor token，与后台鉴权隔离
+Route::post('api/visitor/register', 'api/registerVisitor')->completeMatch();
+Route::get('api/visitor/me', 'api/visitorMe')->completeMatch();
 // 访客公开提交：按后台互动设置决定先审后发与垃圾过滤，不在 JWT 保护范围内
 Route::post('api/comment', 'api/submitComment');
 Route::post('api/wall', 'api/submitWall');

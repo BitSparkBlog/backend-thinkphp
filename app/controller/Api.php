@@ -1918,11 +1918,8 @@ class Api extends BaseController
 
         $status = $this->initialStatus('commentReview', $content);
         $id = $this->uuid();
-        // 头像以服务端 IP 绑定为准，保证与访客预览一致；头像库为空时回退前端值
-        $avatar = $this->boundGuestAvatar($this->guestAvatarList());
-        if ($avatar === '') {
-            $avatar = mb_substr((string) ($payload['avatar'] ?? ''), 0, 255);
-        }
+        // 头像优先取访客档案，保证与访客预览一致；无访客档案时回退前端值
+        $avatar = $this->visitorAvatar((string) ($payload['avatar'] ?? ''));
         Db::name('comment')->insert([
             'id' => $id,
             'article_id' => $articleId,
@@ -1960,11 +1957,8 @@ class Api extends BaseController
 
         $status = $this->initialStatus('messageReview', $content);
         $id = $this->uuid();
-        // 头像以服务端 IP 绑定为准，保证与访客预览一致；头像库为空时回退前端值
-        $avatar = $this->boundGuestAvatar($this->guestAvatarList());
-        if ($avatar === '') {
-            $avatar = mb_substr((string) ($payload['avatar'] ?? ''), 0, 255);
-        }
+        // 头像优先取访客档案，保证与访客预览一致；无访客档案时回退前端值
+        $avatar = $this->visitorAvatar((string) ($payload['avatar'] ?? ''));
         Db::name('wall')->insert([
             'id' => $id,
             'name' => mb_substr($name, 0, 64),
@@ -2566,68 +2560,152 @@ class Api extends BaseController
         return $this->saveUploadedImage('avatar');
     }
 
-    /** 访客头像库：按 IP 绑定访客头像，同一访客稳定用同一张 */
+    /** 访客头像库：公开读取，供登记弹窗选择头像 */
     public function guestAvatars()
     {
-        $avatars = $this->guestAvatarList();
-        $avatar = $this->boundGuestAvatar($avatars);
-        return $this->ok(['list' => $avatars, 'avatar' => $avatar, 'random' => $avatar]);
+        return $this->ok(['list' => $this->guestAvatarList()]);
     }
 
-    /** 访客主动换头像：仅在头像库内选择，写入当前 IP 的绑定 */
-    public function selectGuestAvatar()
+    /* ---------------- 访客身份：独立 bs_visitor 表 + scope=visitor 的 JWT ---------------- */
+
+    /** 访客注册：公开，选头像+昵称建档，返回仅能用于访客接口的 token */
+    public function registerVisitor()
     {
         $payload = json_decode((string) $this->request->getContent(), true);
-        $url = is_array($payload) ? trim((string) ($payload['url'] ?? '')) : '';
-        $avatars = $this->guestAvatarList();
-        $urls = array_column($avatars, 'url');
-        if ($url === '' || !in_array($url, $urls, true)) {
-            return $this->fail('头像不存在于头像库', 400);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
         }
-        $this->bindGuestAvatar($url);
-        return $this->ok(['avatar' => $url]);
+        $nickname = trim((string) ($payload['nickname'] ?? ''));
+        $avatar = trim((string) ($payload['avatar'] ?? ''));
+        if ($nickname === '' || mb_strlen($nickname) > 32) {
+            return $this->fail('昵称不能为空且不能超过 32 字');
+        }
+        if (!in_array($avatar, array_column($this->guestAvatarList(), 'url'), true)) {
+            return $this->fail('头像需从头像库中选择');
+        }
+        if ($error = $this->visitorGuard('register')) {
+            return $error;
+        }
+
+        $ipHash = md5($this->clientIp());
+        $now = date('Y-m-d H:i:s');
+        // token 优先：已带有效访客 token 则更新原记录；否则按 IP 找回，再没有才新建
+        $row = $this->visitorFromToken();
+        if ($row === []) {
+            $found = Db::name('visitor')->where('ip_hash', $ipHash)->whereNull('delete_time')->order('create_time desc')->find();
+            $row = $found ? (is_array($found) ? $found : $found->toArray()) : [];
+        }
+        $id = $row !== [] ? (string) $row['id'] : $this->uuid();
+        $data = [
+            'ip_hash' => $ipHash,
+            'nickname' => mb_substr($nickname, 0, 32),
+            'avatar' => $avatar,
+            'update_time' => $now,
+        ];
+        if ($row !== []) {
+            Db::name('visitor')->where('id', $id)->update($data);
+        } else {
+            $data['id'] = $id;
+            $data['create_time'] = $now;
+            Db::name('visitor')->insert($data);
+        }
+
+        return $this->ok([
+            'token' => $this->issueVisitorToken($id),
+            'id' => $id,
+            'nickname' => $data['nickname'],
+            'avatar' => $avatar,
+        ]);
     }
 
-    /**
-     * 取当前 IP 绑定的头像：已绑定且仍在库内则复用，否则从库中随机分配并落库。
-     * 头像库为空或绑定头像被删时返回空串，由调用方回退原有头像规则。
-     */
-    private function boundGuestAvatar(array $avatars): string
+    /** 当前访客档案：token 优先，失效/缺失按 IP 兜底并回签新 token */
+    public function visitorMe()
     {
-        if (!$avatars) {
-            return '';
+        $row = $this->visitorFromToken();
+        if ($row === []) {
+            $found = Db::name('visitor')->where('ip_hash', md5($this->clientIp()))->whereNull('delete_time')->order('create_time desc')->find();
+            $row = $found ? (is_array($found) ? $found : $found->toArray()) : [];
         }
-        $urls = array_column($avatars, 'url');
-        $bindings = $this->guestAvatarBindings();
-        $key = md5($this->clientIp());
-        $bound = trim((string) ($bindings[$key] ?? ''));
-        if ($bound !== '' && in_array($bound, $urls, true)) {
-            return $bound;
+        if ($row === []) {
+            return $this->fail('访客档案不存在', 404);
         }
-        $random = $avatars[array_rand($avatars)]['url'];
-        $this->bindGuestAvatar($random);
-        return $random;
+        // token 缺失或失效时补发，让前端可无感续期
+        $auth = (string) $this->request->header('Authorization', '');
+        $valid = str_starts_with($auth, 'Bearer ') && $this->verifyVisitorToken(substr($auth, 7)) !== [];
+        return $this->ok([
+            'token' => $valid ? '' : $this->issueVisitorToken((string) $row['id']),
+            'id' => (string) $row['id'],
+            'nickname' => (string) ($row['nickname'] ?? ''),
+            'avatar' => (string) ($row['avatar'] ?? ''),
+        ]);
     }
 
-    /** 写入当前 IP 的头像绑定，顺带清理头像库中已不存在的旧绑定 */
-    private function bindGuestAvatar(string $url): void
+    /** 从请求 token 解析访客记录；无效返回空数组，绝不回退到 admin_user */
+    private function visitorFromToken(): array
     {
-        $bindings = $this->guestAvatarBindings();
-        $valid = array_column($this->guestAvatarList(), 'url');
-        foreach ($bindings as $key => $stored) {
-            if (!is_string($stored) || !in_array($stored, $valid, true)) {
-                unset($bindings[$key]);
-            }
+        $auth = (string) $this->request->header('Authorization', '');
+        if (!str_starts_with($auth, 'Bearer ')) {
+            return [];
         }
-        $bindings[md5($this->clientIp())] = $url;
-        $this->setConfigValue('guest_avatar_bindings', $bindings);
+        $claims = $this->verifyVisitorToken(substr($auth, 7));
+        if ($claims === []) {
+            return [];
+        }
+        $row = Db::name('visitor')->where('id', (string) ($claims['sub'] ?? ''))->whereNull('delete_time')->find();
+        return $row ? (is_array($row) ? $row : $row->toArray()) : [];
     }
 
-    /** IP => 头像地址绑定表，键用 md5(ip) 避免明文落库 */
-    private function guestAvatarBindings(): array
+    /** 提交时取访客头像：token 优先，IP 兜底，均无则用前端传值 */
+    private function visitorAvatar(string $fallback): string
     {
-        $raw = $this->configs()['guest_avatar_bindings'] ?? [];
-        return is_array($raw) ? $raw : [];
+        $row = $this->visitorFromToken();
+        if ($row === []) {
+            $found = Db::name('visitor')->where('ip_hash', md5($this->clientIp()))->whereNull('delete_time')->order('create_time desc')->find();
+            $row = $found ? (is_array($found) ? $found : $found->toArray()) : [];
+        }
+        $avatar = $row !== [] ? trim((string) ($row['avatar'] ?? '')) : '';
+        return $avatar !== '' ? mb_substr($avatar, 0, 255) : mb_substr($fallback, 0, 255);
+    }
+
+    /** 签发访客 token：scope=visitor，独立语义，后台 verifyToken 不会认 */
+    private function issueVisitorToken(string $id): string
+    {
+        $now = time();
+        $header = $this->base64UrlEncode((string) json_encode(['typ' => 'JWT', 'alg' => 'HS256'], JSON_UNESCAPED_SLASHES));
+        $payload = $this->base64UrlEncode((string) json_encode([
+            'sub' => $id,
+            'scope' => 'visitor',
+            'iat' => $now,
+            'exp' => $now + self::JWT_TTL,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $signature = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
+        return $header . '.' . $payload . '.' . $signature;
+    }
+
+    /** 校验访客 token：必须 scope=visitor，避免访客 token 冒充后台 */
+    private function verifyVisitorToken(string $token): ?array
+    {
+        $parts = explode('.', $token);
+        if (count($parts) !== 3) {
+            return null;
+        }
+        [$header, $payload, $signature] = $parts;
+        $expected = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
+        if (!hash_equals($expected, $signature)) {
+            return null;
+        }
+        $head = json_decode($this->base64UrlDecode($header), true);
+        if (!is_array($head) || ($head['alg'] ?? '') !== 'HS256') {
+            return null;
+        }
+        $claims = json_decode($this->base64UrlDecode($payload), true);
+        if (!is_array($claims) || ($claims['scope'] ?? '') !== 'visitor') {
+            return null;
+        }
+        if (!isset($claims['exp']) || (int) $claims['exp'] < time()) {
+            return null;
+        }
+        return $claims;
     }
 
     /** 后台批量上传访客头像：写入私有存储后追加到头像库配置 */

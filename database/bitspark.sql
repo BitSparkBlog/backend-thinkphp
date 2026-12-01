@@ -86,6 +86,22 @@ CREATE TABLE `bs_admin_user`  (
 INSERT INTO `bs_admin_user` VALUES ('64beb391-5962-5d57-90f2-803cce13c947', 'admin', '$2y$10$m9ytV/0aztZksNmIixYdC.zUplOb9FjWdCv5n.HKCKHVuzFZuDTXO', '超级管理员', '/images/sam.png', 'superadmin', 1, '2026-11-29 16:30:27', '2026-11-29 12:00:00', '2026-11-29 16:30:27', NULL);
 
 -- ----------------------------
+-- Table structure for bs_visitor
+-- ----------------------------
+DROP TABLE IF EXISTS `bs_visitor`;
+CREATE TABLE `bs_visitor`  (
+  `id` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'UUID',
+  `ip_hash` char(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'MD5(客户端IP)，用于无 token 时的兜底识别',
+  `nickname` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '访客昵称',
+  `avatar` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '访客头像（头像库内地址）',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `delete_time` datetime NULL DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE,
+  INDEX `idx_visitor_ip`(`ip_hash`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '前台访客身份' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- Table structure for bs_album
 -- ----------------------------
 DROP TABLE IF EXISTS `bs_album`;
