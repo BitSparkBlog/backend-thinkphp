@@ -1,1 +1,0 @@
-import{b0 as i,i as t}from"./index-Os1fWa-k.js";const o=t(""),e=t(!1);let s;function l(){function a(n){o.value=n,e.value=!0,s&&window.clearTimeout(s),s=window.setTimeout(()=>{e.value=!1},2400)}return{message:i(o),visible:i(e),show:a}}export{l as u};
