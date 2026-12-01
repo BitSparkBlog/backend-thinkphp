@@ -1,0 +1,1 @@
+import{b0 as i,r as t}from"./index-CzRZCNN0.js";const o=t(""),e=t(!1);let s;function u(){function a(n){o.value=n,e.value=!0,s&&window.clearTimeout(s),s=window.setTimeout(()=>{e.value=!1},2400)}return{message:i(o),visible:i(e),show:a}}export{u};
