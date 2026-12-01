@@ -268,6 +268,44 @@ class Api extends BaseController
         return $this->ok(['id' => $id]);
     }
 
+    /**
+     * 访客地图坐标：按经纬度聚合（高德 IP 定位为城市级中心点，同城会重合），
+     * 只下发坐标与人数，不含昵称/头像/IP；缓存 10 分钟，避免每次首页请求都聚合几万行。
+     */
+    private function visitorGeoPoints(): array
+    {
+        $cacheKey = 'visitor:geo:points';
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+        $rows = Db::name('visitor')
+            ->whereNotNull('longitude')
+            ->whereNotNull('latitude')
+            ->whereNull('delete_time')
+            ->field('longitude, latitude, COUNT(*) AS visitors')
+            ->group('longitude, latitude')
+            ->order('visitors', 'desc')
+            ->limit(200)
+            ->select();
+        $points = [];
+        foreach ($rows as $row) {
+            $item = is_array($row) ? $row : $row->toArray();
+            $lng = (float) ($item['longitude'] ?? 0);
+            $lat = (float) ($item['latitude'] ?? 0);
+            if ($lng < -180 || $lng > 180 || $lat < -90 || $lat > 90) {
+                continue;
+            }
+            $points[] = [
+                'longitude' => round($lng, 6),
+                'latitude' => round($lat, 6),
+                'visitors' => (int) ($item['visitors'] ?? 0),
+            ];
+        }
+        Cache::set($cacheKey, $points, 600);
+        return $points;
+    }
+
     private function buildSiteSection(string $section): ?array
     {
         $configs = $this->configs();
@@ -300,6 +338,7 @@ class Api extends BaseController
                     'cateList' => $this->cateTree($this->rows('cate')),
                     'tagList' => $this->tagList(),
                     'friendList' => $this->publicRows('link'),
+                    'visitorGeoList' => $this->visitorGeoPoints(),
                 ];
             case 'article':
                 return ['articleList' => $this->articleRows(), 'commentList' => $this->comments(true)];
