@@ -96,11 +96,5 @@ Route::group(function () {
     Route::get('api/:name', 'api/resource');
 })->middleware(JwtAuth::class);
 
-Route::get('think', function () {
-    return 'hello,ThinkPHP8!';
-});
-
-Route::get('hello/:name', 'index/hello');
-
 // SPA 路由回退：未匹配的 GET 请求仍返回前端入口，保证文章等内页刷新可用
 Route::miss('index/index');
