@@ -1695,6 +1695,75 @@ class Api extends BaseController
         return strtolower(trim($value));
     }
 
+    /** 通用 HTTP GET，返回响应体；失败返回空串（超时 8s，不影响主流程） */
+    private function httpGet(string $url): string
+    {
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 3,
+                CURLOPT_TIMEOUT => 8,
+            ]);
+            $raw = curl_exec($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($raw === false || $status >= 400) {
+                return '';
+            }
+            return (string) $raw;
+        }
+        $context = stream_context_create([
+            'http' => ['method' => 'GET', 'timeout' => 8, 'ignore_errors' => true],
+        ]);
+        $raw = @file_get_contents($url, false, $context);
+        return $raw === false ? '' : (string) $raw;
+    }
+
+    /**
+     * 高德 IP 定位：/v3/ip 不返回坐标点，只给城市矩形 rectangle（左下经度,左下纬度;右上经度,右上纬度），
+     * 取矩形中心作为城市级经纬度（GCJ-02）。未配置 key / 解析失败返回空数组，由调用方跳过写库。
+     * 按 IP 缓存 30 天，避免同一 IP 每次注册都打高德接口。
+     */
+    private function locateIp(string $ip): array
+    {
+        $key = trim((string) env('AMAP_IP_KEY', ''));
+        if ($key === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            return [];
+        }
+        $cacheKey = 'visitor:geo:' . md5($ip);
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $url = 'https://restapi.amap.com/v3/ip?output=json&ip=' . rawurlencode($ip) . '&key=' . rawurlencode($key);
+        $raw = $this->httpGet($url);
+        $geo = [];
+        if ($raw !== '') {
+            $json = json_decode($raw, true);
+            if (is_array($json) && ($json['status'] ?? '') === '1') {
+                $rect = trim((string) ($json['rectangle'] ?? ''));
+                $points = explode(';', $rect);
+                if (count($points) === 2) {
+                    $left = explode(',', $points[0]);
+                    $right = explode(',', $points[1]);
+                    if (count($left) === 2 && count($right) === 2
+                        && is_numeric($left[0]) && is_numeric($left[1])
+                        && is_numeric($right[0]) && is_numeric($right[1])) {
+                        $lng = round(((float) $left[0] + (float) $right[0]) / 2, 6);
+                        $lat = round(((float) $left[1] + (float) $right[1]) / 2, 6);
+                        if ($lng >= -180 && $lng <= 180 && $lat >= -90 && $lat <= 90) {
+                            $geo = ['longitude' => $lng, 'latitude' => $lat];
+                        }
+                    }
+                }
+            }
+        }
+        Cache::set($cacheKey, $geo, 2592000);
+        return $geo;
+    }
+
     /** 百度推送接口只接收纯文本 URL，每行一条 */
     private function httpPostText(string $url, string $body): array
     {
@@ -2606,7 +2675,8 @@ class Api extends BaseController
             return $error;
         }
 
-        $ipHash = md5($this->clientIp());
+        $clientIp = $this->clientIp();
+        $ipHash = md5($clientIp);
         $now = date('Y-m-d H:i:s');
         // token 优先：已带有效访客 token 则更新原记录；否则按 IP 找回，再没有才新建
         $row = $this->visitorFromToken();
@@ -2621,6 +2691,14 @@ class Api extends BaseController
             'avatar' => $avatar,
             'update_time' => $now,
         ];
+        // 仅当记录尚无经纬度时解析，避免已定位的访客重复请求高德
+        if (!isset($row['longitude']) || $row['longitude'] === null || $row['longitude'] === '') {
+            $geo = $this->locateIp($clientIp);
+            if ($geo !== []) {
+                $data['longitude'] = $geo['longitude'];
+                $data['latitude'] = $geo['latitude'];
+            }
+        }
         if ($row !== []) {
             Db::name('visitor')->where('id', $id)->update($data);
         } else {
@@ -2647,6 +2725,13 @@ class Api extends BaseController
         }
         if ($row === []) {
             return $this->fail('访客档案不存在', 404);
+        }
+        // 历史记录（新增字段前建档）补齐经纬度：缓存保证同一 IP 不重复解析
+        if (!isset($row['longitude']) || $row['longitude'] === null || $row['longitude'] === '') {
+            $geo = $this->locateIp($this->clientIp());
+            if ($geo !== []) {
+                Db::name('visitor')->where('id', (string) $row['id'])->update($geo);
+            }
         }
         // token 缺失或失效时补发，让前端可无感续期
         $auth = (string) $this->request->header('Authorization', '');

@@ -94,6 +94,8 @@ CREATE TABLE `bs_visitor`  (
   `ip_hash` char(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'MD5(客户端IP)，用于无 token 时的兜底识别',
   `nickname` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '访客昵称',
   `avatar` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '访客头像（头像库内地址）',
+  `longitude` decimal(10, 6) NULL DEFAULT NULL COMMENT '经度（高德 GCJ-02，IP 定位城市中心点；NULL 表示未解析）',
+  `latitude` decimal(10, 6) NULL DEFAULT NULL COMMENT '纬度（高德 GCJ-02，IP 定位城市中心点；NULL 表示未解析）',
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `delete_time` datetime NULL DEFAULT NULL,
