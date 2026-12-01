@@ -1923,6 +1923,10 @@ class Api extends BaseController
         if ($articleId === '') {
             return $this->fail('文章标识缺失');
         }
+        // 验证码错误返回 400，避免前端误判后台身份失效跳登录页
+        if (!$this->checkCaptcha((string) ($payload['captchaId'] ?? ''), (string) ($payload['captcha'] ?? ''))) {
+            return $this->fail('验证码错误或已过期');
+        }
         if ($error = $this->visitorGuard('comment')) {
             return $error;
         }
