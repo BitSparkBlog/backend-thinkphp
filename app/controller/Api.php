@@ -477,6 +477,8 @@ class Api extends BaseController
             'username' => $user['username'],
             'nickname' => $user['nickname'],
             'role' => $user['role'],
+            // 后台身份头像统一取个人资料设置里的头像，不读 admin_user.avatar
+            'avatar' => $this->profileAvatar(),
             'token' => $this->issueToken($user),
         ]);
     }
@@ -497,6 +499,7 @@ class Api extends BaseController
             'id' => $claims['sub'] ?? '',
             'username' => $claims['username'] ?? '',
             'role' => $claims['role'] ?? '',
+            'avatar' => $this->profileAvatar(),
             'exp' => $claims['exp'] ?? 0,
         ]);
     }
@@ -3727,6 +3730,17 @@ class Api extends BaseController
             $result[$name] = $decoded;
         }
         return $result;
+    }
+
+    /** 后台身份头像：只取个人资料设置里的 avatar，不读账号表的 avatar */
+    private function profileAvatar(): string
+    {
+        $raw = Db::name('config')->where('name', 'profile')->value('value');
+        if (!$raw) {
+            return '';
+        }
+        $profile = json_decode((string) $raw, true);
+        return is_array($profile) ? (string) ($profile['avatar'] ?? '') : '';
     }
 
     /** 配置表 KV 写入：存在则更新，不存在则补建 */
