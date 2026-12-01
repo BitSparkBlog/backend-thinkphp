@@ -1,1 +1,0 @@
-import{r as t,b3 as o,z as p}from"./index-BoqBTvPe.js";function m(r,u=null){const n=e=>u?e.map(u):[...e],a=t(n(o(r)));return p(()=>o(r),e=>{e!=null&&e.length&&a.value.length===0&&a.value.splice(0,0,...n(e))},{deep:!0,immediate:!0}),a}export{m as u};
