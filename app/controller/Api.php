@@ -1812,38 +1812,65 @@ class Api extends BaseController
      */
     private function locateIp(string $ip): array
     {
+        $tag = '[GEO] ip=' . $ip;
+        Log::info($tag . ' | 收到定位请求');
         $key = $this->amapKey();
-        if ($key === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        if ($key === '') {
+            Log::warning($tag . ' | 终止：高德 Key 未配置（bs_config.amap 与 .env 均为空）');
+            return [];
+        }
+        if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            Log::warning($tag . ' | 终止：非法 IP（内网/回环地址无法通过高德定位）');
             return [];
         }
         $cacheKey = 'visitor:geo:' . md5($ip);
         $cached = Cache::get($cacheKey);
         if (is_array($cached)) {
+            Log::info($tag . ' | 命中缓存：' . ($cached === [] ? '空结果（上次解析失败，30 天内不再请求）' : 'lng=' . ($cached['longitude'] ?? '?') . ',lat=' . ($cached['latitude'] ?? '?')));
             return $cached;
         }
 
         $url = 'https://restapi.amap.com/v3/ip?output=json&ip=' . rawurlencode($ip) . '&key=' . rawurlencode($key);
+        Log::info($tag . ' | 请求高德接口');
         $raw = $this->httpGet($url);
+        if ($raw === '') {
+            Log::warning($tag . ' | 高德返回空响应（网络超时 / HTTP 错误）');
+        }
         $geo = [];
         if ($raw !== '') {
             $json = json_decode($raw, true);
-            if (is_array($json) && ($json['status'] ?? '') === '1') {
+            if (!is_array($json)) {
+                Log::warning($tag . ' | 高德响应非 JSON：' . mb_substr($raw, 0, 200));
+            } elseif (($json['status'] ?? '') !== '1') {
+                Log::warning($tag . ' | 高德业务失败：info=' . ($json['info'] ?? '?') . ' infocode=' . ($json['infocode'] ?? '?'));
+            } else {
                 $rect = trim((string) ($json['rectangle'] ?? ''));
+                Log::info($tag . ' | 高德成功：province=' . ($json['province'] ?? '?') . ' city=' . ($json['city'] ?? '?') . ' rectangle=' . $rect);
                 $points = explode(';', $rect);
-                if (count($points) === 2) {
+                if (count($points) !== 2) {
+                    Log::warning($tag . ' | rectangle 格式异常：' . $rect);
+                } else {
                     $left = explode(',', $points[0]);
                     $right = explode(',', $points[1]);
-                    if (count($left) === 2 && count($right) === 2
-                        && is_numeric($left[0]) && is_numeric($left[1])
-                        && is_numeric($right[0]) && is_numeric($right[1])) {
+                    if (count($left) !== 2 || count($right) !== 2
+                        || !is_numeric($left[0]) || !is_numeric($left[1])
+                        || !is_numeric($right[0]) || !is_numeric($right[1])) {
+                        Log::warning($tag . ' | rectangle 坐标异常：' . $rect);
+                    } else {
                         $lng = round(((float) $left[0] + (float) $right[0]) / 2, 6);
                         $lat = round(((float) $left[1] + (float) $right[1]) / 2, 6);
-                        if ($lng >= -180 && $lng <= 180 && $lat >= -90 && $lat <= 90) {
+                        if ($lng < -180 || $lng > 180 || $lat < -90 || $lat > 90) {
+                            Log::warning($tag . ' | 坐标越界：lng=' . $lng . ',lat=' . $lat);
+                        } else {
                             $geo = ['longitude' => $lng, 'latitude' => $lat];
+                            Log::info($tag . ' | 解析成功：lng=' . $lng . ',lat=' . $lat);
                         }
                     }
                 }
             }
+        }
+        if ($geo === []) {
+            Log::warning($tag . ' | 最终无坐标，将空结果写入缓存 30 天');
         }
         Cache::set($cacheKey, $geo, 2592000);
         return $geo;
@@ -2778,11 +2805,17 @@ class Api extends BaseController
         ];
         // 仅当记录尚无经纬度时解析，避免已定位的访客重复请求高德
         if (!isset($row['longitude']) || $row['longitude'] === null || $row['longitude'] === '') {
+            Log::info('[GEO] registerVisitor | 记录无坐标，触发定位 ip=' . $clientIp . ' id=' . $id);
             $geo = $this->locateIp($clientIp);
             if ($geo !== []) {
                 $data['longitude'] = $geo['longitude'];
                 $data['latitude'] = $geo['latitude'];
+                Log::info('[GEO] registerVisitor | 写入坐标 lng=' . $geo['longitude'] . ',lat=' . $geo['latitude']);
+            } else {
+                Log::warning('[GEO] registerVisitor | 未取得坐标，本次入库经纬度为空 id=' . $id);
             }
+        } else {
+            Log::info('[GEO] registerVisitor | 记录已有坐标，跳过定位 id=' . $id . ' lng=' . $row['longitude'] . ',lat=' . $row['latitude']);
         }
         if ($row !== []) {
             Db::name('visitor')->where('id', $id)->update($data);
@@ -2813,9 +2846,13 @@ class Api extends BaseController
         }
         // 历史记录（新增字段前建档）补齐经纬度：缓存保证同一 IP 不重复解析
         if (!isset($row['longitude']) || $row['longitude'] === null || $row['longitude'] === '') {
+            Log::info('[GEO] visitorMe | 记录无坐标，触发定位 ip=' . $this->clientIp() . ' id=' . $row['id']);
             $geo = $this->locateIp($this->clientIp());
             if ($geo !== []) {
                 Db::name('visitor')->where('id', (string) $row['id'])->update($geo);
+                Log::info('[GEO] visitorMe | 回填坐标 lng=' . $geo['longitude'] . ',lat=' . $geo['latitude'] . ' id=' . $row['id']);
+            } else {
+                Log::warning('[GEO] visitorMe | 未取得坐标，本次未回填 id=' . $row['id']);
             }
         }
         // token 缺失或失效时补发，让前端可无感续期
