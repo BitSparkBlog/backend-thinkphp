@@ -4,6 +4,7 @@ declare (strict_types = 1);
 namespace app\controller;
 
 use app\BaseController;
+use app\common\JwtGuard;
 use app\common\WatermarkRenderer;
 use think\facade\Cache;
 use think\facade\Db;
@@ -2671,41 +2672,18 @@ class Api extends BaseController
     private function issueVisitorToken(string $id): string
     {
         $now = time();
-        $header = $this->base64UrlEncode((string) json_encode(['typ' => 'JWT', 'alg' => 'HS256'], JSON_UNESCAPED_SLASHES));
-        $payload = $this->base64UrlEncode((string) json_encode([
+        return JwtGuard::issue([
             'sub' => $id,
             'scope' => 'visitor',
             'iat' => $now,
             'exp' => $now + self::JWT_TTL,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-        $signature = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
-        return $header . '.' . $payload . '.' . $signature;
+        ]);
     }
 
     /** 校验访客 token：必须 scope=visitor，避免访客 token 冒充后台 */
     private function verifyVisitorToken(string $token): ?array
     {
-        $parts = explode('.', $token);
-        if (count($parts) !== 3) {
-            return null;
-        }
-        [$header, $payload, $signature] = $parts;
-        $expected = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
-        if (!hash_equals($expected, $signature)) {
-            return null;
-        }
-        $head = json_decode($this->base64UrlDecode($header), true);
-        if (!is_array($head) || ($head['alg'] ?? '') !== 'HS256') {
-            return null;
-        }
-        $claims = json_decode($this->base64UrlDecode($payload), true);
-        if (!is_array($claims) || ($claims['scope'] ?? '') !== 'visitor') {
-            return null;
-        }
-        if (!isset($claims['exp']) || (int) $claims['exp'] < time()) {
-            return null;
-        }
-        return $claims;
+        return JwtGuard::verifyVisitor($token);
     }
 
     /** 后台批量上传访客头像：写入私有存储后追加到头像库配置 */
@@ -3684,70 +3662,19 @@ class Api extends BaseController
     private function issueToken(array $user): string
     {
         $now = time();
-        $header = $this->base64UrlEncode((string) json_encode(['typ' => 'JWT', 'alg' => 'HS256'], JSON_UNESCAPED_SLASHES));
-        $payload = $this->base64UrlEncode((string) json_encode([
+        return JwtGuard::issue([
             'sub' => $user['id'],
             'username' => $user['username'],
             'role' => $user['role'],
             'iat' => $now,
             'exp' => $now + self::JWT_TTL,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-        $signature = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
-
-        return $header . '.' . $payload . '.' . $signature;
+        ]);
     }
 
+    /** 管理员 token 验签：与路由中间件共用 JwtGuard，单次请求内不重复查库 */
     private function verifyToken(string $token): ?array
     {
-        $parts = explode('.', $token);
-        if (count($parts) !== 3) {
-            return null;
-        }
-
-        [$header, $payload, $signature] = $parts;
-        $expected = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->jwtSecret(), true));
-        if (!hash_equals($expected, $signature)) {
-            return null;
-        }
-
-        $head = json_decode($this->base64UrlDecode($header), true);
-        if (!is_array($head) || ($head['alg'] ?? '') !== 'HS256') {
-            return null;
-        }
-
-        $claims = json_decode($this->base64UrlDecode($payload), true);
-        if (!is_array($claims) || !isset($claims['exp']) || (int) $claims['exp'] < time()) {
-            return null;
-        }
-
-        // 令牌只在签发时校验过账号状态；这里按当前库状态复核，
-        // 让停用、删除账号的旧令牌立即失效，角色变更也同步生效。
-        $account = $this->findAccountRow((string) ($claims['sub'] ?? ''));
-        if ($account === [] || (int) ($account['status'] ?? 0) !== 1) {
-            return null;
-        }
-        $claims['role'] = (string) ($account['role'] ?? 'admin');
-
-        return $claims;
-    }
-
-    private function jwtSecret(): string
-    {
-        return (string) env('JWT_SECRET', 'bitspark-dev-secret-change-me');
-    }
-
-    private function base64UrlEncode(string $data): string
-    {
-        return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
-    }
-
-    private function base64UrlDecode(string $data): string
-    {
-        $remainder = strlen($data) % 4;
-        if ($remainder) {
-            $data .= str_repeat('=', 4 - $remainder);
-        }
-        return (string) base64_decode(strtr($data, '-_', '+/'), true);
+        return JwtGuard::verifyAdmin($token);
     }
 
     private function ok(array $data, int $status = 200)
