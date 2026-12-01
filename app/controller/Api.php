@@ -28,6 +28,7 @@ class Api extends BaseController
         'logo-dark' => 'logo-dark',
         'favicon' => 'favicon',
         'slide' => 'slide',
+        'slide-mobile' => 'slide-mobile',
         'social' => 'social',
         'home-bg' => 'home-bg',
         'cate-bg' => 'cate-bg',
@@ -2405,8 +2406,9 @@ class Api extends BaseController
             }
             $title = trim((string) ($row['title'] ?? ''));
             $image = trim((string) ($row['image'] ?? ''));
+            $imageMobile = trim((string) ($row['imageMobile'] ?? ''));
             $url = trim((string) ($row['url'] ?? ''));
-            if ($title === '' && $image === '') {
+            if ($title === '' && $image === '' && $imageMobile === '') {
                 continue;
             }
             $id = trim((string) ($row['id'] ?? ''));
@@ -2414,6 +2416,7 @@ class Api extends BaseController
                 'id' => $id !== '' ? $id : $this->uuid(),
                 'title' => $title,
                 'image' => $image,
+                'imageMobile' => $imageMobile,
                 'url' => $url !== '' ? $url : '/',
             ];
         }
