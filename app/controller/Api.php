@@ -15,6 +15,7 @@ class Api extends BaseController
     private const JWT_TTL = 604800;
     private const SECRET_DOMAIN_AI = 'bitspark:ai:api-key:v1';
     private const SECRET_DOMAIN_BAIDU = 'bitspark:baidu:token:v1';
+    private const SECRET_DOMAIN_AMAP = 'bitspark:amap:key:v1';
     /** Sitemap 默认收录的静态页面（首页始终单独收录） */
     private const SITEMAP_PAGES = [
         '/data', '/album', '/wall', '/record', '/friend', '/sponsors',
@@ -376,6 +377,7 @@ class Api extends BaseController
                 return [
                     'adminSettings' => $this->adminSettings($configs),
                     'adminAiSettings' => $this->aiSettingsView($configs),
+                    'amapSettings' => $this->amapSettingsView($configs),
                 ];
             case 'baidu':
                 return [
@@ -944,6 +946,38 @@ class Api extends BaseController
             'updatedAt' => $cipher !== '' ? date('Y-m-d H:i:s') : '',
         ]);
         return $this->ok(['baiduSettings' => $this->baiduSettingsView($this->configs())]);
+    }
+
+    /** 保存高德 Web 服务 Key：加密写入 bs_config.amap，明文不回传 */
+    public function saveAmapKey()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $configs = $this->configs();
+        $stored = is_array($configs['amap'] ?? null) ? $configs['amap'] : [];
+        $cipher = (string) ($stored['key'] ?? '');
+        // 留空 = 保持原密钥；勾选清除 = 删除；填入新值 = 覆盖（均不回传明文）
+        if (($payload['clearKey'] ?? false) === true) {
+            $cipher = '';
+        } elseif (trim((string) ($payload['key'] ?? '')) !== '') {
+            try {
+                $cipher = $this->encryptSecret(trim((string) $payload['key']), self::SECRET_DOMAIN_AMAP);
+            } catch (\Throwable $e) {
+                return $this->fail($e->getMessage(), 500);
+            }
+        }
+
+        $this->setConfigValue('amap', [
+            'key' => $cipher,
+            'updatedAt' => $cipher !== '' ? date('Y-m-d H:i:s') : '',
+        ]);
+        return $this->ok(['amapSettings' => $this->amapSettingsView($this->configs())]);
     }
 
     /** 保存 sitemap 生成设置：写入 bs_config.baidu_sitemap，不新增数据表 */
@@ -1579,6 +1613,18 @@ class Api extends BaseController
         ];
     }
 
+    /** 高德配置：只返回是否配置，密钥始终留在服务端 */
+    private function amapSettingsView(array $configs): array
+    {
+        $amap = is_array($configs['amap'] ?? null) ? $configs['amap'] : [];
+        $configured = $this->decryptSecret((string) ($amap['key'] ?? ''), self::SECRET_DOMAIN_AMAP) !== ''
+            || trim((string) env('AMAP_IP_KEY', '')) !== '';
+        return [
+            'configured' => $configured,
+            'updatedAt' => (string) ($amap['updatedAt'] ?? ''),
+        ];
+    }
+
     /** sitemap 配置与生成结果：动态入口由路由提供，站点地址配置后即可访问 */
     private function baiduSitemapView(array $configs, string $siteUrl): array
     {
@@ -1727,7 +1773,7 @@ class Api extends BaseController
      */
     private function locateIp(string $ip): array
     {
-        $key = trim((string) env('AMAP_IP_KEY', ''));
+        $key = $this->amapKey();
         if ($key === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
             return [];
         }
@@ -3846,6 +3892,22 @@ class Api extends BaseController
         }
         $profile = json_decode((string) $raw, true);
         return is_array($profile) ? (string) ($profile['avatar'] ?? '') : '';
+    }
+
+    /** 高德 Key：后台设置加密入库优先，未配置时回退 .env（兼容旧配置） */
+    private function amapKey(): string
+    {
+        $raw = Db::name('config')->where('name', 'amap')->value('value');
+        if ($raw) {
+            $stored = json_decode((string) $raw, true);
+            if (is_array($stored)) {
+                $plain = $this->decryptSecret((string) ($stored['key'] ?? ''), self::SECRET_DOMAIN_AMAP);
+                if ($plain !== '') {
+                    return $plain;
+                }
+            }
+        }
+        return trim((string) env('AMAP_IP_KEY', ''));
     }
 
     /** 配置表 KV 写入：存在则更新，不存在则补建 */

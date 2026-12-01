@@ -66,7 +66,6 @@ DB_PORT = 3306
 DB_CHARSET = utf8mb4
 DB_PREFIX = bs_
 JWT_SECRET = replace_with_a_random_string
-AMAP_IP_KEY = 换成你的高德 Web 服务 API Key（可选，留空不解析访客位置）
 ```
 
 ### 3. 初始化数据
@@ -144,7 +143,6 @@ DB_PORT = 3306
 DB_CHARSET = utf8mb4
 DB_PREFIX = bs_
 JWT_SECRET = 用 openssl rand -hex 32 生成的随机字符串
-AMAP_IP_KEY = 换成你的高德 Web 服务 API Key（可选，留空不解析访客位置）
 
 DEFAULT_LANG = zh-cn
 ```
@@ -153,7 +151,7 @@ DEFAULT_LANG = zh-cn
 - `.env` 已加入 `.gitignore`，不要提交；文件权限建议 `600`，仅运行用户可读。
 - AI 编写密钥不在 `.env` 配置，部署后在后台「系统设置 → AI 编写」填写，服务端 AES-256-GCM 加密入库。
 - 更换 `JWT_SECRET` 会使所有令牌失效（需重新登录），也会让已加密的 AI 密钥无法解密（需重新填写）。
-- `AMAP_IP_KEY` 用于访客 IP 解析经纬度（存 `bs_visitor.longitude/latitude`）：到[高德开放平台](https://console.amap.com/dev/key/app)创建应用并申请 **Web 服务 API** 类型 Key（个人开发者免费，仅支持国内 IPv4）。留空或解析失败时跳过，不影响访客登记。`bs_visitor` 无坐标的历史记录会在访客下次访问时按 IP 自动补齐；同一 IP 结果缓存 30 天。
+- 访客 IP 解析经纬度（存 `bs_visitor.longitude/latitude`）的高德 Key 在后台「系统设置 → 访客定位」填写，服务端 AES-256-GCM 加密入库、明文不回传；到[高德开放平台](https://console.amap.com/dev/key/app)创建应用并申请 **Web 服务 API** 类型 Key（个人开发者免费，仅支持国内 IPv4）。未配置或解析失败时跳过，不影响访客登记；`.env` 的 `AMAP_IP_KEY` 仅作旧配置兜底，新部署无需填写。`bs_visitor` 无坐标的历史记录会在访客下次访问时按 IP 自动补齐；同一 IP 结果缓存 30 天。
 
 ### 5. 添加站点与运行目录
 

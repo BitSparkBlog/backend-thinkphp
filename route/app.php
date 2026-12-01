@@ -51,6 +51,7 @@ Route::group(function () {
     Route::put('api/config/site', 'api/saveSite');
     Route::put('api/config/settings', 'api/saveSettings');
     Route::put('api/config/ai', 'api/saveAiSettings');
+    Route::put('api/config/amap', 'api/saveAmapKey');
 
     Route::put('api/admin/baidu/token', 'api/saveBaiduToken');
     Route::put('api/admin/baidu/sitemap', 'api/saveBaiduSitemap');
