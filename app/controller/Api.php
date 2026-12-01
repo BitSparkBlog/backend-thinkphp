@@ -447,6 +447,16 @@ class Api extends BaseController
         ]);
     }
 
+    /** 一次性校验图片验证码：先取后删，避免重放 */
+    private function checkCaptcha(string $captchaId, string $captcha): bool
+    {
+        $cacheKey = 'captcha:' . $captchaId;
+        $expected = Cache::get($cacheKey);
+        Cache::delete($cacheKey);
+        return $expected !== null && $expected !== ''
+            && hash_equals(strtoupper((string) $expected), strtoupper(trim($captcha)));
+    }
+
     public function login()
     {
         $params = $this->request->param();
@@ -455,10 +465,7 @@ class Api extends BaseController
         $captchaId = (string) ($params['captchaId'] ?? '');
         $captcha = strtoupper(trim((string) ($params['captcha'] ?? '')));
 
-        $cacheKey = 'captcha:' . $captchaId;
-        $expected = Cache::get($cacheKey);
-        Cache::delete($cacheKey);
-        if (!$expected || !hash_equals(strtoupper((string) $expected), $captcha)) {
+        if (!$this->checkCaptcha($captchaId, $captcha)) {
             return $this->fail('验证码错误或已过期', 401);
         }
 
@@ -1954,6 +1961,10 @@ class Api extends BaseController
         }
         if (mb_strlen($name) > 64 || mb_strlen($content) > 500) {
             return $this->fail('昵称或内容超出长度限制');
+        }
+        // 验证码错误返回 400，不能返回 401，否则前端会误判为后台身份失效跳登录页
+        if (!$this->checkCaptcha((string) ($payload['captchaId'] ?? ''), (string) ($payload['captcha'] ?? ''))) {
+            return $this->fail('验证码错误或已过期');
         }
         if ($error = $this->visitorGuard('wall')) {
             return $error;
