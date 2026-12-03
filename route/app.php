@@ -14,7 +14,7 @@ Route::group(function () {
     // 动态 sitemap：每次访问实时构建；Nginx/Apache 需把 sitemap*.xml 转给 PHP（见 README）
     Route::get('sitemap.xml', 'api/sitemapXml')->completeMatch();
     Route::get('sitemap-<type>-<page>.xml', 'api/sitemapPart')
-        ->pattern(['type' => 'tag|cate|article', 'page' => '\d+'])
+        ->pattern(['type' => 'home|tag|cate|article', 'page' => '\d+'])
         ->completeMatch();
 
     Route::post('api/login', 'api/login');

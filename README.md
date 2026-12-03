@@ -329,8 +329,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `PUT` | `/api/admin/baidu/token` | 保存百度站长 Token（需 JWT），body `{ token, clearToken? }`；`clearToken=true` 优先，AES-256-GCM 加密写入 `bs_config.baidu`，明文不回显 |
 | `POST` | `/api/admin/baidu/push` | 手动 / 批量推送文章（需 JWT），body `{ ids: string[], force? }`；仅已发布文章可推送，默认跳过已推送，成功记录写入 `bs_config.baidu_push` |
 | `PUT` | `/api/admin/baidu/sitemap` | 保存 sitemap 设置（需 JWT），body `{ perPage, includeCate, includeTag, includePages }`；写入 `bs_config.baidu_sitemap` |
-| `GET` | `/sitemap.xml` | 动态 Sitemap 索引（公开，无需 JWT）：含首页 URL 与标签/分类/文章子 sitemap 引用，每次访问实时构建 |
-| `GET` | `/sitemap-<type>-<page>.xml` | 动态子 sitemap（公开，无需 JWT），`type` 取 `tag` / `cate` / `article`，`page` 从 1 开始，每页条数由 `perPage` 决定 |
+| `GET` | `/sitemap.xml` | 动态 Sitemap 索引（公开，无需 JWT）：只含首页/静态页与标签/分类/文章子 sitemap 引用，每次访问实时构建 |
+| `GET` | `/sitemap-<type>-<page>.xml` | 动态子 sitemap（公开，无需 JWT），`type` 取 `home` / `tag` / `cate` / `article`，`page` 从 1 开始，每页条数由 `perPage` 决定 |
 | `POST` | `/api/admin/baidu/sitemap/generate` | 按已保存设置生成 `sitemap.xml` 与全部分页静态快照到 `public/`（需 JWT），返回链接总数、总大小与索引地址；动态入口生效后这些静态文件不再被访问 |
 | `POST` | `/api/upload/avatar` | 上传个人头像（需 JWT），保留的旧接口，新代码建议用下方通用接口 |
 | `POST` | `/api/upload/:type` | 通用图片上传（需 JWT），`type` 取 `avatar` / `logo` / `logo-dark` / `favicon` / `slide` / `social` / `home-bg` / `article` / `album` / `photo` / `wall` / `echo` / `record` / `footprint` / `milestone` / `equipment` / `sponsor`；表单字段 `file`，限 JPG/PNG/WebP/GIF 且 ≤ 2MB；原图写入 `storage/uploads/<type>/`，返回 `{ url: "/image/<type>/<uuid>.<ext>" }` |
@@ -378,8 +378,8 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 
 #### Sitemap 设置与生成
 
-- **索引 + 分页结构**：`sitemap.xml` 为 `sitemapindex`，直接包含首页 URL（以及可选静态页），并引用三组子 sitemap：`sitemap-tag-N.xml`（`/tags` 与标签页）、`sitemap-cate-N.xml`（分类页）、`sitemap-article-N.xml`（已发布文章）。子 sitemap 是标准 `urlset`，只输出 `loc` 与 `lastmod`，不含 `changefreq` / `priority`。
-- **注意**：标准 `sitemapindex` 协议只允许 `<sitemap>` 子元素，此处按要求在索引中直接写入 `<url>`（首页）属于非标准混合格式，部分搜索引擎可能报错或忽略该 `<url>`；若需要完全合规，应把首页拆到独立的 `sitemap-home.xml` 子 sitemap 中。
+- **索引 + 分页结构**：`sitemap.xml` 为 `sitemapindex`，只引用子 sitemap，共四组：`sitemap-home-1.xml`（首页与可选静态页）、`sitemap-tag-N.xml`（`/tags` 与标签页）、`sitemap-cate-N.xml`（分类页）、`sitemap-article-N.xml`（已发布文章）。子 sitemap 是标准 `urlset`，只输出 `loc` 与 `lastmod`，不含 `changefreq` / `priority`。
+- **合规说明**：标准 `sitemapindex` 协议只允许 `<sitemap>` 子元素，首页 URL 必须放在子 sitemap 中。早期版本曾在索引里直接写入 `<url>`（首页），导致百度报「XML 标记无效：父标记 sitemapindex、标记 url」；现已拆到 `sitemap-home-1.xml`。
 - **每页链接数 `perPage`**：默认 1000，范围 1 ~ 50000；每组按此值拆分为多页，索引中列出全部分页地址。
 - **动态入口**：`/sitemap.xml` 与 `/sitemap-<type>-<page>.xml` 均在访问时实时构建，新建 / 编辑 / 删除文章后无需手动生成。前提是 Nginx / Apache 已把 `sitemap*.xml` 转给 PHP（见「配置伪静态」），否则访问到的是 `public/` 下的旧静态文件。
 - `GET /api/admin/baidu` 的 `baiduSettings.sitemap` 返回当前设置与生成结果；设置保存在 `bs_config.baidu_sitemap`，**无需执行 SQL**。

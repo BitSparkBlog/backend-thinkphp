@@ -1139,7 +1139,7 @@ class Api extends BaseController
         ]);
     }
 
-    /** 构建 sitemap 文档集：索引（含首页 URL）+ 按类型分页的子 sitemap */
+    /** 构建 sitemap 文档集：索引（仅引用）+ 按类型分页的子 sitemap */
     private function buildSitemapDocs(array $config, string $siteUrl): array
     {
         $today = date('Y-m-d');
@@ -1192,24 +1192,18 @@ class Api extends BaseController
                 $home[] = ['loc' => $siteUrl . $page, 'lastmod' => $today];
             }
         }
-        $docs['sitemap.xml'] = $this->buildSitemapIndex($home, $refs);
+        $docs['sitemap-home-1.xml'] = $this->buildSitemapUrlset($home);
+        $refs[] = $siteUrl . '/sitemap-home-1.xml';
+        $docs['sitemap.xml'] = $this->buildSitemapIndex($refs);
 
         return $docs;
     }
 
-    /** 索引文件：首页 URL 直接写入 <url>，其余为子 sitemap 引用 */
-    private function buildSitemapIndex(array $homeEntries, array $refs): string
+    /** 索引文件：只输出 <sitemap> 引用，符合 sitemaps.org 协议 */
+    private function buildSitemapIndex(array $refs): string
     {
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' . PHP_EOL;
         $xml .= '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . PHP_EOL;
-        foreach ($homeEntries as $entry) {
-            $xml .= '  <url>' . PHP_EOL;
-            $xml .= '    <loc>' . htmlspecialchars((string) $entry['loc'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</loc>' . PHP_EOL;
-            if ((string) ($entry['lastmod'] ?? '') !== '') {
-                $xml .= '    <lastmod>' . htmlspecialchars((string) $entry['lastmod'], ENT_XML1, 'UTF-8') . '</lastmod>' . PHP_EOL;
-            }
-            $xml .= '  </url>' . PHP_EOL;
-        }
         foreach ($refs as $ref) {
             $xml .= '  <sitemap>' . PHP_EOL;
             $xml .= '    <loc>' . htmlspecialchars($ref, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</loc>' . PHP_EOL;
