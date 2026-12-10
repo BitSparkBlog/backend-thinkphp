@@ -4318,13 +4318,47 @@ class Api extends BaseController
 
     private function trafficTrend(): array
     {
-        return array_map(function ($row) {
-            return [
-                'month' => substr($row['stat_month'], 5),
+        // 以 traffic_stat 为准（若埋点写入过）；空缺月份用真实业务数据补齐，避免整图空白
+        $months = [];
+        foreach ($this->rows('traffic_stat', 'stat_month asc') as $row) {
+            $months[(string) $row['stat_month']] = [
                 'views' => (int) $row['views'],
                 'visits' => (int) $row['visits'],
             ];
-        }, $this->rows('traffic_stat', 'stat_month asc'));
+        }
+
+        // 浏览量：文章 read_count 按发布月份归属
+        foreach ($this->rows('article') as $article) {
+            $month = substr((string) ($article['create_time'] ?? ''), 0, 7);
+            if ($month === '') {
+                continue;
+            }
+            $months[$month]['views'] = ($months[$month]['views'] ?? 0) + (int) ($article['read_count'] ?? 0);
+        }
+        // 访客数：按注册月份统计去重 IP 的访客
+        $visitorIps = [];
+        foreach ($this->rows('visitor') as $visitor) {
+            $month = substr((string) ($visitor['create_time'] ?? ''), 0, 7);
+            if ($month === '') {
+                continue;
+            }
+            $visitorIps[$month][$visitor['ip_hash']] = true;
+        }
+        foreach ($visitorIps as $month => $ips) {
+            $months[$month]['visits'] = ($months[$month]['visits'] ?? 0) + count($ips);
+        }
+
+        ksort($months);
+        return array_map(
+            fn($month, $stat) => [
+                'month' => substr((string) $month, 5),
+                // 浏览量下限为访客数：每个访客至少产生一次浏览，避免曲线倒挂
+                'views' => max((int) ($stat['views'] ?? 0), (int) ($stat['visits'] ?? 0)),
+                'visits' => (int) ($stat['visits'] ?? 0),
+            ],
+            array_keys($months),
+            array_values($months)
+        );
     }
 
     private function categoryDistribution(): array
@@ -4337,15 +4371,61 @@ class Api extends BaseController
 
     private function adminActivities(): array
     {
-        return array_map(function ($row) {
-            return [
-                'id' => $row['id'],
-                'type' => $row['type'],
-                'action' => $row['action'],
-                'target' => $row['target'],
-                'time' => $row['create_time'],
+        $items = [];
+        // 后台操作日志：一旦有写入即优先展示
+        foreach ($this->rows('admin_log', 'create_time desc') as $row) {
+            $items[] = [
+                'id' => (string) $row['id'],
+                'type' => (string) ($row['type'] ?? 'system'),
+                'action' => (string) ($row['action'] ?? ''),
+                'target' => (string) ($row['target'] ?? ''),
+                'time' => (string) ($row['create_time'] ?? ''),
             ];
-        }, array_slice($this->rows('admin_log', 'create_time desc'), 0, 8));
+        }
+
+        // 业务事件兜底：让动态栏在没有操作日志时也展示真实发生的事
+        foreach ($this->rows('article') as $article) {
+            $items[] = [
+                'id' => 'article-' . $article['id'],
+                'type' => 'article',
+                'action' => '发布了文章',
+                'target' => (string) ($article['title'] ?? ''),
+                'time' => (string) ($article['create_time'] ?? ''),
+            ];
+        }
+        foreach ($this->rows('comment') as $comment) {
+            if (($comment['status'] ?? 'approved') !== 'approved') {
+                continue;
+            }
+            $items[] = [
+                'id' => 'comment-' . $comment['id'],
+                'type' => 'comment',
+                'action' => '发表了评论',
+                'target' => mb_substr((string) ($comment['content'] ?? ''), 0, 40),
+                'time' => (string) ($comment['create_time'] ?? ''),
+            ];
+        }
+        foreach ($this->rows('wall') as $wall) {
+            $items[] = [
+                'id' => 'message-' . $wall['id'],
+                'type' => 'message',
+                'action' => '留下了留言',
+                'target' => mb_substr((string) ($wall['content'] ?? ''), 0, 40),
+                'time' => (string) ($wall['create_time'] ?? ''),
+            ];
+        }
+        foreach ($this->rows('link') as $link) {
+            $items[] = [
+                'id' => 'link-' . $link['id'],
+                'type' => 'link',
+                'action' => '提交了友链',
+                'target' => (string) ($link['name'] ?? ''),
+                'time' => (string) ($link['create_time'] ?? ''),
+            ];
+        }
+
+        usort($items, fn($a, $b) => strcmp($b['time'], $a['time']));
+        return array_slice($items, 0, 8);
     }
 
     private function adminArticles(): array
