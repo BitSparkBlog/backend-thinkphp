@@ -475,7 +475,9 @@ UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数�
 
 ### 付费资源与支付（微信 / 支付宝）
 
-文章可绑定单个附件并标记「免费 / 付费」，付费金额以整数分存入 `bs_article.config.resource.amountCent`。免费资源公开下载；付费资源下载接口凭访客 token 校验 `bs_payment_order` 的已支付订单，未购买返回 403。
+文章可绑定单个附件并标记「免费 / 付费」，附件上限 60MB（白名单见 `Api::ARTICLE_RESOURCE_EXTS`），付费金额以整数分存入 `bs_article.config.resource.amountCent`。免费资源公开下载；付费资源下载接口凭访客 token 校验 `bs_payment_order` 的已支付订单，未购买返回 403。
+
+> 服务端 PHP 还需同步调整上传限制，否则大文件会在进入接口前被 PHP 拦截并提示「上传文件大小超过了最大值！」：`upload_max_filesize = 60M`、`post_max_size = 70M`、`memory_limit` 不低于 `post_max_size`。宝塔面板在对应 PHP 版本的「配置修改 / 上传限制」中设置后重启 PHP。前端也会在 60MB 时提前拦截并提示。
 
 支付配置在后台「站点管理 → 支付配置」填写，存于 `bs_config.payment`：微信商户私钥 / APIv3 密钥、支付宝应用私钥用 AES-256-GCM 加密（依赖 `JWT_SECRET`），公钥与商户号明文；密钥不回显，留空表示保持原值。支付渠道：
 

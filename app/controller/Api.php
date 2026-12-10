@@ -25,12 +25,12 @@ class Api extends BaseController
     ];
 
     /** 图片上传类型 => 私有原图存储子目录 */
-    /** 文章附件白名单与大小上限（50MB） */
+    /** 文章附件白名单与大小上限（60MB） */
     private const ARTICLE_RESOURCE_EXTS = [
         'zip', 'rar', '7z', 'tar', 'gz', 'pdf', 'doc', 'docx', 'xls', 'xlsx',
         'ppt', 'pptx', 'txt', 'md', 'json', 'csv', 'epub', 'mobi', 'apk', 'ipa', 'dmg',
     ];
-    private const ARTICLE_RESOURCE_MAX_SIZE = 50 * 1024 * 1024;
+    private const ARTICLE_RESOURCE_MAX_SIZE = 60 * 1024 * 1024;
 
     private const UPLOAD_TYPES = [
         'avatar' => 'avatar',
@@ -3224,7 +3224,7 @@ class Api extends BaseController
             return $this->fail('请选择要上传的资源文件');
         }
         if ($file->getSize() > self::ARTICLE_RESOURCE_MAX_SIZE) {
-            return $this->fail('资源文件不能超过 50MB');
+            return $this->fail('资源文件不能超过 60MB');
         }
         $ext = strtolower($file->getOriginalExtension());
         if (!in_array($ext, self::ARTICLE_RESOURCE_EXTS, true)) {
