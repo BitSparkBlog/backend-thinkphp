@@ -1437,6 +1437,39 @@ class Api extends BaseController
         ];
     }
 
+    /** 公开：记录访问并累加阅读数，同一访客对同一篇文章只计一次 */
+    public function recordArticleView(string $id)
+    {
+        $row = $this->findArticleRow($id);
+        if ($row === []) {
+            return $this->fail('文章不存在', 404);
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        $visitorId = trim((string) (is_array($payload) ? ($payload['visitorId'] ?? '') : ''));
+        if (!$this->validVisitorId($visitorId)) {
+            return $this->fail('访客标识无效');
+        }
+
+        $configs = $this->configs();
+        $views = is_array($configs['article_view'] ?? null) ? $configs['article_view'] : [];
+        $visitors = is_array($views[$id] ?? null) ? array_values($views[$id]) : [];
+        $readCount = max(0, (int) ($row['read_count'] ?? 0));
+
+        // 同一访客去重：首次访问才递增，刷新不重复计数
+        if (!in_array($visitorId, $visitors, true)) {
+            $visitors[] = $visitorId;
+            $views[$id] = $visitors;
+            $this->setConfigValue('article_view', $views);
+            Db::name('article')->where('id', $id)->inc('read_count')->update();
+            $readCount += 1;
+        }
+
+        return $this->ok([
+            'articleId' => $id,
+            'readCount' => $readCount,
+        ]);
+    }
+
     private function validVisitorId(string $visitorId): bool
     {
         return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $visitorId) === 1;

@@ -24,6 +24,9 @@ Route::group(function () {
     Route::get('api/article/:id/like', 'api/articleLikeState');
     Route::post('api/article/:id/like', 'api/toggleArticleLike');
 
+    // 文章阅读数：公开，靠 visitorId 去重
+    Route::post('api/article/:id/view', 'api/recordArticleView');
+
     // 访客头像库公开读取
     Route::get('api/guest-avatars', 'api/guestAvatars')->completeMatch();
 
