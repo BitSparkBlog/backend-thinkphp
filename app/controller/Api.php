@@ -2802,10 +2802,14 @@ class Api extends BaseController
         if (!is_array($payload)) {
             return $this->fail('请求数据格式错误');
         }
-        $nickname = trim((string) ($payload['nickname'] ?? ''));
+        $username = strtolower(trim((string) ($payload['username'] ?? '')));
+        $password = (string) ($payload['password'] ?? '');
         $avatar = trim((string) ($payload['avatar'] ?? ''));
-        if ($nickname === '' || mb_strlen($nickname) > 32) {
-            return $this->fail('昵称不能为空且不能超过 32 字');
+        if ($username === '' || strlen($username) > 32 || preg_match('/^[a-z0-9]+$/', $username) !== 1) {
+            return $this->fail('账号仅支持英文和数字，且不超过 32 位');
+        }
+        if (strlen($password) < 6 || strlen($password) > 64) {
+            return $this->fail('密码长度需为 6-64 位');
         }
         if (!in_array($avatar, array_column($this->guestAvatarList(), 'url'), true)) {
             return $this->fail('头像需从头像库中选择');
@@ -2817,16 +2821,26 @@ class Api extends BaseController
         $clientIp = $this->clientIp();
         $ipHash = md5($clientIp);
         $now = date('Y-m-d H:i:s');
-        // token 优先：已带有效访客 token 则更新原记录；否则按 IP 找回，再没有才新建
+        // 账号优先：token 对应账号一致则续用原记录，否则按账号查找；找不到才新建
         $row = $this->visitorFromToken();
+        if ($row !== [] && strtolower((string) ($row['username'] ?? '')) !== $username) {
+            $row = [];
+        }
         if ($row === []) {
-            $found = Db::name('visitor')->where('ip_hash', $ipHash)->whereNull('delete_time')->order('create_time desc')->find();
+            $found = Db::name('visitor')->where('username', $username)->whereNull('delete_time')->find();
             $row = $found ? (is_array($found) ? $found : $found->toArray()) : [];
+        }
+        // 已设密码的账号必须校验密码；未设密码的历史档案直接绑定
+        if ($row !== [] && (string) ($row['password_hash'] ?? '') !== ''
+            && !password_verify($password, (string) $row['password_hash'])) {
+            return $this->fail('账号或密码不正确');
         }
         $id = $row !== [] ? (string) $row['id'] : $this->uuid();
         $data = [
             'ip_hash' => $ipHash,
-            'nickname' => mb_substr($nickname, 0, 32),
+            'username' => $username,
+            'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+            'nickname' => $username,
             'avatar' => $avatar,
             'update_time' => $now,
         ];
@@ -2855,6 +2869,7 @@ class Api extends BaseController
         return $this->ok([
             'token' => $this->issueVisitorToken($id),
             'id' => $id,
+            'username' => $username,
             'nickname' => $data['nickname'],
             'avatar' => $avatar,
         ]);
@@ -2888,7 +2903,7 @@ class Api extends BaseController
         return $this->ok([
             'token' => $valid ? '' : $this->issueVisitorToken((string) $row['id']),
             'id' => (string) $row['id'],
-            'nickname' => (string) ($row['nickname'] ?? ''),
+            'nickname' => (string) ($row['nickname'] ?? '') ?: (string) ($row['username'] ?? ''),
             'avatar' => (string) ($row['avatar'] ?? ''),
         ]);
     }
