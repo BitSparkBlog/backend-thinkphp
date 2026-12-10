@@ -4097,9 +4097,22 @@ class Api extends BaseController
             $tagsByArticle[$link['article_id']][] = $link['tag_id'];
         }
 
+        // comment_count 冗余字段长期未回写，读取时按文章实时统计，避免前台显示 0
+        $commentCounts = [];
+        foreach (Db::name('comment')
+            ->whereNull('delete_time')
+            ->where('status', 'approved')
+            ->field('article_id, COUNT(*) AS cnt')
+            ->group('article_id')
+            ->select()
+            ->toArray() as $row) {
+            $commentCounts[$row['article_id']] = (int) $row['cnt'];
+        }
+
         $list = [];
         foreach ($this->rows('article') as $row) {
             $item = $this->camel($row);
+            $item['commentCount'] = $commentCounts[$row['id']] ?? 0;
             // SEO 存在扩展 config 中，抬到顶层方便前后台统一读取
             $config = is_array($row['config'] ?? null) ? $row['config'] : (array) ($row['config'] ?? []);
             $item['seoDescription'] = trim((string) ($config['seoDescription'] ?? ''));
