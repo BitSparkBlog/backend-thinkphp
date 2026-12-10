@@ -346,6 +346,44 @@ Web SAPI 未编译 GD/FreeType 时，会自动查找同机 PHP 8+ CLI（需带 `
 | `GET` | `/api/:resource` | 读取单张业务表 |
 | `GET` | `/api/:resource/:id` | 按 UUID 读取单条记录 |
 
+### 访客账号体系（旧库升级）
+
+访客登记已改为「头像 + 账号（英文/数字，小写）+ 密码（6-64 位）」，账号优先建档并凭密码续用。`database/bitspark.sql` 里的 `bs_visitor` 已包含新字段；已有库需要给 `bs_visitor` 补两列和一个唯一索引，**可以重复执行**下面语句（已存在会跳过）：
+
+```sql
+-- 1. 访客账号：允许 NULL，历史档案不会被约束，首次用账号登记时由后端绑定
+SET @sql = (
+  SELECT IF(
+    EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bs_visitor' AND COLUMN_NAME = 'username'),
+    'SELECT 1',
+    'ALTER TABLE `bs_visitor` ADD COLUMN `username` varchar(64) NULL DEFAULT NULL COMMENT ''访客账号（英文/数字，小写）'' AFTER `ip_hash`'
+  )
+);
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- 2. 密码哈希：历史档案为空串，后端按「未设密码」处理，首次登记时直接绑定账号
+SET @sql = (
+  SELECT IF(
+    EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bs_visitor' AND COLUMN_NAME = 'password_hash'),
+    'SELECT 1',
+    'ALTER TABLE `bs_visitor` ADD COLUMN `password_hash` varchar(255) NOT NULL DEFAULT '''' COMMENT ''访客密码哈希'' AFTER `username`'
+  )
+);
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- 3. 账号唯一索引：MySQL 唯一索引允许多个 NULL，历史空账号不冲突
+SET @sql = (
+  SELECT IF(
+    EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bs_visitor' AND INDEX_NAME = 'uk_visitor_username'),
+    'SELECT 1',
+    'ALTER TABLE `bs_visitor` ADD UNIQUE INDEX `uk_visitor_username` (`username`)'
+  )
+);
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+```
+
+执行前确认当前库就是站点使用的库；若 `username` 列已存在且有重复的非空值，第 3 步建索引会失败，需先清理重复账号。
+
 ### 访客提交与审核
 
 三个公开提交接口按 `bs_config.interaction` 的四个开关决定写入状态，返回 `status` 供前端提示：
