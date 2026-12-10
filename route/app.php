@@ -75,7 +75,8 @@ Route::group(function () {
 
     Route::put('api/article/:id/seo', 'api/saveArticleSeo');
     Route::put('api/article/:id/top', 'api/setArticleTop');
-    Route::post('api/article', 'api/createArticle');
+    // 必须完整匹配：否则 /api/article/resource 会被这条前缀规则当成新建文章接口
+    Route::post('api/article', 'api/createArticle')->completeMatch();
     Route::put('api/article/:id', 'api/updateArticle');
     Route::delete('api/article/:id', 'api/deleteArticle');
     // AI 编写只保留流式接口；完全匹配避免全局前缀匹配误伤其他 /api/ai/write/* 路径
@@ -83,7 +84,7 @@ Route::group(function () {
 
     Route::post('api/upload/avatar', 'api/uploadAvatar');
     Route::post('api/upload/:type', 'api/uploadBrand');
-    Route::post('api/article/resource', 'api/uploadArticleResource');
+    Route::post('api/article/resource', 'api/uploadArticleResource')->completeMatch();
     Route::post('api/admin/guest-avatars/upload', 'api/uploadGuestAvatars');
     Route::delete('api/admin/guest-avatars/:id', 'api/deleteGuestAvatar');
 
