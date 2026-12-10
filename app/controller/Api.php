@@ -3264,7 +3264,11 @@ class Api extends BaseController
             return $this->fail('资源地址无效', 400);
         }
         $resource = $this->resourceByKey($key);
-        if ($resource !== [] && ($resource['mode'] ?? '') === 'paid') {
+        // 查不到归属的资源一律拒绝，避免未绑定文章的文件被直接下载
+        if ($resource === []) {
+            return $this->fail('资源不存在', 404);
+        }
+        if (($resource['mode'] ?? '') === 'paid') {
             $visitor = $this->visitorFromToken();
             if ($visitor === []) {
                 return $this->fail('请先登记访客身份后再下载付费资源', 403);
