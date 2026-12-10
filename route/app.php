@@ -27,6 +27,9 @@ Route::group(function () {
     // 文章阅读数：公开，靠 visitorId 去重
     Route::post('api/article/:id/view', 'api/recordArticleView');
 
+    // 文章资源下载：公开，仅凭资源 key 访问私有目录文件
+    Route::get('api/article/resource/:key', 'api/downloadArticleResource');
+
     // 访客头像库公开读取
     Route::get('api/guest-avatars', 'api/guestAvatars')->completeMatch();
 
@@ -71,6 +74,7 @@ Route::group(function () {
 
     Route::post('api/upload/avatar', 'api/uploadAvatar');
     Route::post('api/upload/:type', 'api/uploadBrand');
+    Route::post('api/article/resource', 'api/uploadArticleResource');
     Route::post('api/admin/guest-avatars/upload', 'api/uploadGuestAvatars');
     Route::delete('api/admin/guest-avatars/:id', 'api/deleteGuestAvatar');
 

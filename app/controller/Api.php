@@ -24,6 +24,13 @@ class Api extends BaseController
     ];
 
     /** 图片上传类型 => 私有原图存储子目录 */
+    /** 文章附件白名单与大小上限（50MB） */
+    private const ARTICLE_RESOURCE_EXTS = [
+        'zip', 'rar', '7z', 'tar', 'gz', 'pdf', 'doc', 'docx', 'xls', 'xlsx',
+        'ppt', 'pptx', 'txt', 'md', 'json', 'csv', 'epub', 'mobi', 'apk', 'ipa', 'dmg',
+    ];
+    private const ARTICLE_RESOURCE_MAX_SIZE = 50 * 1024 * 1024;
+
     private const UPLOAD_TYPES = [
         'avatar' => 'avatar',
         'guest-avatar' => 'guest-avatar',
@@ -3057,6 +3064,84 @@ class Api extends BaseController
         return $this->saveUploadedImage(self::UPLOAD_TYPES[$type]);
     }
 
+    /** 文章资源上传：文件存 Web 根目录之外，元信息由文章保存时写入 config */
+    public function uploadArticleResource()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $file = $this->request->file('file');
+        if (!$file || is_array($file) || !$file->isValid()) {
+            return $this->fail('请选择要上传的资源文件');
+        }
+        if ($file->getSize() > self::ARTICLE_RESOURCE_MAX_SIZE) {
+            return $this->fail('资源文件不能超过 50MB');
+        }
+        $ext = strtolower($file->getOriginalExtension());
+        if (!in_array($ext, self::ARTICLE_RESOURCE_EXTS, true)) {
+            return $this->fail('不支持的文件类型：' . $ext);
+        }
+
+        $name = $file->getOriginalName();
+        if (mb_strlen($name) > 255) {
+            return $this->fail('文件名过长');
+        }
+        $size = $file->getSize();
+        $key = $this->uuid() . '.' . $ext;
+        $dir = $this->articleResourceDir();
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return $this->fail('资源目录创建失败，请检查 storage 目录权限');
+        }
+        try {
+            $file->move($dir, $key);
+        } catch (\Throwable $e) {
+            Log::error('文章资源保存失败: ' . $e->getMessage());
+            return $this->fail('资源保存失败，请检查目录权限或磁盘空间');
+        }
+
+        return $this->ok([
+            'key' => $key,
+            'name' => $name,
+            'size' => $size,
+            'url' => '/api/article/resource/' . $key,
+        ]);
+    }
+
+    /** 公开下载：按资源 key 定位私有文件，附加原始文件名 */
+    public function downloadArticleResource(string $key)
+    {
+        if (!preg_match('/^[a-f0-9-]{36}\.([a-z0-9]+)$/i', $key, $matches)
+            || !in_array(strtolower($matches[1]), self::ARTICLE_RESOURCE_EXTS, true)) {
+            return $this->fail('资源地址无效', 400);
+        }
+        $path = $this->articleResourceDir() . DIRECTORY_SEPARATOR . $key;
+        if (!is_file($path)) {
+            return $this->fail('资源不存在', 404);
+        }
+        return download($path, $this->articleResourceName($key));
+    }
+
+    private function articleResourceDir(): string
+    {
+        return root_path() . 'storage' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'article-resource';
+    }
+
+    /** 下载文件名优先取引用该资源的新闻标题对应的原始文件名 */
+    private function articleResourceName(string $key): string
+    {
+        foreach (Db::name('article')->whereNull('delete_time')->field('config')->select()->toArray() as $row) {
+            $config = json_decode((string) ($row['config'] ?? ''), true);
+            $resource = is_array($config) ? ($config['resource'] ?? null) : null;
+            if (is_array($resource) && ($resource['key'] ?? '') === $key) {
+                $name = trim((string) ($resource['name'] ?? ''));
+                if ($name !== '' && !preg_match('/[\/\\\\]/', $name)) {
+                    return $name;
+                }
+            }
+        }
+        return $key;
+    }
+
     /** 保存品牌标识：浅色 logo / 深色 logo / favicon */
     public function saveBrand()
     {
@@ -3688,6 +3773,23 @@ class Api extends BaseController
         }
         $seoDescription = trim((string) ($payload['seoDescription'] ?? ''));
         $keywords = trim((string) ($payload['keywords'] ?? ''));
+        $resource = null;
+        if (isset($payload['resource']) && is_array($payload['resource'])) {
+            $rawResource = $payload['resource'];
+            $mode = (string) ($rawResource['mode'] ?? '');
+            $key = (string) ($rawResource['key'] ?? '');
+            $name = trim((string) ($rawResource['name'] ?? ''));
+            if (in_array($mode, ['free', 'paid'], true)
+                && preg_match('/^[a-f0-9-]{36}\.([a-z0-9]+)$/i', $key, $extMatch)
+                && in_array(strtolower($extMatch[1]), self::ARTICLE_RESOURCE_EXTS, true)) {
+                $resource = [
+                    'mode' => $mode,
+                    'key' => $key,
+                    'name' => mb_substr($name, 0, 255),
+                    'size' => max(0, min((int) ($rawResource['size'] ?? 0), self::ARTICLE_RESOURCE_MAX_SIZE)),
+                ];
+            }
+        }
         if (mb_strlen($title) > 255 || mb_strlen($category) > 64
             || mb_strlen($seoDescription) > 500 || mb_strlen($keywords) > 255) {
             return null;
@@ -3704,6 +3806,7 @@ class Api extends BaseController
             'status' => $status,
             'top' => !empty($payload['top']),
             'author' => trim((string) ($payload['author'] ?? '')),
+            'resource' => $resource,
         ];
     }
 
@@ -3788,6 +3891,7 @@ class Api extends BaseController
     {
         $existing['seoDescription'] = $payload['seoDescription'];
         $existing['keywords'] = $payload['keywords'];
+        $existing['resource'] = $payload['resource'];
         return json_encode($existing, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
@@ -4167,6 +4271,14 @@ class Api extends BaseController
             $config = is_array($row['config'] ?? null) ? $row['config'] : (array) ($row['config'] ?? []);
             $item['seoDescription'] = trim((string) ($config['seoDescription'] ?? ''));
             $item['keywords'] = trim((string) ($config['keywords'] ?? ''));
+            $resource = $config['resource'] ?? null;
+            $item['resource'] = is_array($resource) ? [
+                'mode' => (string) ($resource['mode'] ?? ''),
+                'key' => (string) ($resource['key'] ?? ''),
+                'name' => (string) ($resource['name'] ?? ''),
+                'size' => (int) ($resource['size'] ?? 0),
+                'url' => '/api/article/resource/' . (string) ($resource['key'] ?? ''),
+            ] : null;
             $item['cateList'] = [];
             foreach ($catesByArticle[$row['id']] ?? [] as $cateId) {
                 if (isset($cateMap[$cateId])) {
@@ -4459,6 +4571,7 @@ class Api extends BaseController
             'content' => $article['content'] ?? '',
             'seoDescription' => $article['seoDescription'] ?? '',
             'keywords' => $article['keywords'] ?? '',
+            'resource' => $article['resource'] ?? null,
             'category' => $article['cateList'][0]['name'] ?? '',
             'tags' => array_column($article['tagList'], 'name'),
             'author' => $article['author'] ?? '',
