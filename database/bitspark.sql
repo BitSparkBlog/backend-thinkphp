@@ -632,4 +632,29 @@ CREATE TABLE `bs_wall`  (
 -- Records of bs_wall
 -- ----------------------------
 
+-- ----------------------------
+-- Table structure for bs_payment_order
+-- ----------------------------
+DROP TABLE IF EXISTS `bs_payment_order`;
+CREATE TABLE `bs_payment_order`  (
+  `id` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'UUID',
+  `order_no` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '商户订单号',
+  `article_id` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '文章 ID',
+  `resource_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '文章资源 key',
+  `visitor_id` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '购买访客 ID',
+  `amount_cent` int(10) UNSIGNED NOT NULL DEFAULT 0 COMMENT '订单金额（分）',
+  `channel` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT 'wechat/alipay',
+  `status` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending' COMMENT 'pending/paid/closed',
+  `qr_code` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '微信 code_url',
+  `trade_no` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '第三方交易号',
+  `paid_time` datetime NULL DEFAULT NULL COMMENT '支付完成时间',
+  `expire_time` datetime NULL DEFAULT NULL COMMENT '订单过期时间',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_order_no`(`order_no`) USING BTREE,
+  INDEX `idx_visitor_resource`(`visitor_id`, `resource_key`, `status`) USING BTREE,
+  INDEX `idx_status_time`(`status`, `create_time`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '文章资源支付订单' ROW_FORMAT = Dynamic;
+
 SET FOREIGN_KEY_CHECKS = 1;

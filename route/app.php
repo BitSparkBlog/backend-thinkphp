@@ -27,8 +27,16 @@ Route::group(function () {
     // 文章阅读数：公开，靠 visitorId 去重
     Route::post('api/article/:id/view', 'api/recordArticleView');
 
-    // 文章资源下载：公开，仅凭资源 key 访问私有目录文件
+    // 文章资源下载：公开入口，付费资源在方法内凭访客 token 校验已购订单
     Route::get('api/article/resource/:key', 'api/downloadArticleResource');
+
+    // 付费资源下单与查单：凭访客 token 识别购买者（方法内校验 scope=visitor）
+    Route::post('api/payment/order', 'api/createPaymentOrder');
+    Route::get('api/payment/order/:orderNo', 'api/paymentOrderStatus');
+
+    // 支付异步回调：由支付平台服务器调用，靠各自签名验签，不走 JWT
+    Route::post('api/payment/notify/wechat', 'api/wechatPayNotify')->completeMatch();
+    Route::post('api/payment/notify/alipay', 'api/alipayNotify')->completeMatch();
 
     // 访客头像库公开读取
     Route::get('api/guest-avatars', 'api/guestAvatars')->completeMatch();
@@ -58,6 +66,7 @@ Route::group(function () {
     Route::put('api/config/settings', 'api/saveSettings');
     Route::put('api/config/ai', 'api/saveAiSettings');
     Route::put('api/config/amap', 'api/saveAmapKey');
+    Route::put('api/config/payment', 'api/savePaymentSettings');
 
     Route::put('api/admin/baidu/token', 'api/saveBaiduToken');
     Route::put('api/admin/baidu/sitemap', 'api/saveBaiduSitemap');

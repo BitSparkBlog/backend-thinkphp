@@ -16,6 +16,7 @@ class Api extends BaseController
     private const SECRET_DOMAIN_AI = 'bitspark:ai:api-key:v1';
     private const SECRET_DOMAIN_BAIDU = 'bitspark:baidu:token:v1';
     private const SECRET_DOMAIN_AMAP = 'bitspark:amap:key:v1';
+    private const SECRET_DOMAIN_PAYMENT = 'bitspark:payment:secret:v1';
     /** Sitemap 默认收录的静态页面（首页始终单独收录） */
     private const SITEMAP_PAGES = [
         '/data', '/album', '/wall', '/record', '/friend', '/sponsors',
@@ -421,11 +422,14 @@ class Api extends BaseController
                 return ['adminLinks' => $this->adminLinks()];
             case 'visitors':
                 return ['adminVisitors' => $this->adminVisitors()];
+            case 'payments':
+                return ['adminPaymentOrders' => $this->adminPaymentOrders()];
             case 'settings':
                 return [
                     'adminSettings' => $this->adminSettings($configs),
                     'adminAiSettings' => $this->aiSettingsView($configs),
                     'amapSettings' => $this->amapSettingsView($configs),
+                    'paymentSettings' => $this->paymentSettingsView($configs),
                 ];
             case 'baidu':
                 return [
@@ -1026,6 +1030,88 @@ class Api extends BaseController
             'updatedAt' => $cipher !== '' ? date('Y-m-d H:i:s') : '',
         ]);
         return $this->ok(['amapSettings' => $this->amapSettingsView($this->configs())]);
+    }
+
+    /**
+     * 保存支付配置：微信商户私钥/APIv3密钥与支付宝应用私钥加密入库，公钥与商户号明文。
+     * 密钥字段留空 = 保持原值，clearXxx = true 表示清除；明文一律不回传。
+     */
+    public function savePaymentSettings()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $configs = $this->configs();
+        $stored = is_array($configs['payment'] ?? null) ? $configs['payment'] : [];
+        $wechatOld = is_array($stored['wechat'] ?? null) ? $stored['wechat'] : [];
+        $alipayOld = is_array($stored['alipay'] ?? null) ? $stored['alipay'] : [];
+        $wx = is_array($payload['wechat'] ?? null) ? $payload['wechat'] : [];
+        $ali = is_array($payload['alipay'] ?? null) ? $payload['alipay'] : [];
+
+        $plainToCipher = function (string $field, string $oldCipher, bool $clear) {
+            if ($clear) {
+                return '';
+            }
+            $plain = trim($field);
+            if ($plain === '') {
+                return $oldCipher;
+            }
+            try {
+                return $this->encryptSecret($plain, self::SECRET_DOMAIN_PAYMENT);
+            } catch (\Throwable $e) {
+                throw new \RuntimeException($e->getMessage());
+            }
+        };
+
+        try {
+            $wxPrivate = $plainToCipher(
+                trim((string) ($wx['privateKey'] ?? '')),
+                (string) ($wechatOld['privateKey'] ?? ''),
+                ($wx['clearPrivateKey'] ?? false) === true
+            );
+            $wxApiV3 = $plainToCipher(
+                trim((string) ($wx['apiV3Key'] ?? '')),
+                (string) ($wechatOld['apiV3Key'] ?? ''),
+                ($wx['clearApiV3Key'] ?? false) === true
+            );
+            $aliPrivate = $plainToCipher(
+                trim((string) ($ali['privateKey'] ?? '')),
+                (string) ($alipayOld['privateKey'] ?? ''),
+                ($ali['clearPrivateKey'] ?? false) === true
+            );
+        } catch (\Throwable $e) {
+            return $this->fail($e->getMessage(), 500);
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $this->setConfigValue('payment', [
+            'wechat' => [
+                'enabled' => !empty($wx['enabled']),
+                'mchid' => mb_substr(trim((string) ($wx['mchid'] ?? '')), 0, 64),
+                'appid' => mb_substr(trim((string) ($wx['appid'] ?? '')), 0, 64),
+                'serialNo' => mb_substr(trim((string) ($wx['serialNo'] ?? '')), 0, 128),
+                'publicKeyId' => mb_substr(trim((string) ($wx['publicKeyId'] ?? '')), 0, 128),
+                'publicKey' => trim((string) ($wx['publicKey'] ?? '')),
+                'notifyUrl' => mb_substr(trim((string) ($wx['notifyUrl'] ?? '')), 0, 512),
+                'privateKey' => $wxPrivate,
+                'apiV3Key' => $wxApiV3,
+                'updatedAt' => $now,
+            ],
+            'alipay' => [
+                'enabled' => !empty($ali['enabled']),
+                'appId' => mb_substr(trim((string) ($ali['appId'] ?? '')), 0, 64),
+                'publicKey' => trim((string) ($ali['publicKey'] ?? '')),
+                'notifyUrl' => mb_substr(trim((string) ($ali['notifyUrl'] ?? '')), 0, 512),
+                'returnUrl' => mb_substr(trim((string) ($ali['returnUrl'] ?? '')), 0, 512),
+                'privateKey' => $aliPrivate,
+                'updatedAt' => $now,
+            ],
+        ]);
+        return $this->ok(['paymentSettings' => $this->paymentSettingsView($this->configs())]);
     }
 
     /** 保存 sitemap 生成设置：写入 bs_config.baidu_sitemap，不新增数据表 */
@@ -1697,6 +1783,69 @@ class Api extends BaseController
         return [
             'configured' => $configured,
             'updatedAt' => (string) ($amap['updatedAt'] ?? ''),
+        ];
+    }
+
+    /** 支付配置视图：只回传非敏感字段与是否已配置，密钥/私钥一律不回显 */
+    private function paymentSettingsView(array $configs): array
+    {
+        $payment = is_array($configs['payment'] ?? null) ? $configs['payment'] : [];
+        $wechat = is_array($payment['wechat'] ?? null) ? $payment['wechat'] : [];
+        $alipay = is_array($payment['alipay'] ?? null) ? $payment['alipay'] : [];
+        $hasWechatSecret = $this->decryptSecret((string) ($wechat['privateKey'] ?? ''), self::SECRET_DOMAIN_PAYMENT) !== ''
+            && $this->decryptSecret((string) ($wechat['apiV3Key'] ?? ''), self::SECRET_DOMAIN_PAYMENT) !== '';
+        $hasAlipaySecret = $this->decryptSecret((string) ($alipay['privateKey'] ?? ''), self::SECRET_DOMAIN_PAYMENT) !== '';
+        return [
+            'wechat' => [
+                'enabled' => !empty($wechat['enabled']),
+                'configured' => $hasWechatSecret && trim((string) ($wechat['mchid'] ?? '')) !== ''
+                    && trim((string) ($wechat['appid'] ?? '')) !== '',
+                'mchid' => (string) ($wechat['mchid'] ?? ''),
+                'appid' => (string) ($wechat['appid'] ?? ''),
+                'serialNo' => (string) ($wechat['serialNo'] ?? ''),
+                'publicKeyId' => (string) ($wechat['publicKeyId'] ?? ''),
+                'notifyUrl' => (string) ($wechat['notifyUrl'] ?? ''),
+                'updatedAt' => (string) ($wechat['updatedAt'] ?? ''),
+            ],
+            'alipay' => [
+                'enabled' => !empty($alipay['enabled']),
+                'configured' => $hasAlipaySecret && trim((string) ($alipay['appId'] ?? '')) !== '',
+                'appId' => (string) ($alipay['appId'] ?? ''),
+                'notifyUrl' => (string) ($alipay['notifyUrl'] ?? ''),
+                'returnUrl' => (string) ($alipay['returnUrl'] ?? ''),
+                'updatedAt' => (string) ($alipay['updatedAt'] ?? ''),
+            ],
+        ];
+    }
+
+    /** 运行时读取支付配置并解密密钥；未配置的字段为空字符串 */
+    private function paymentConfig(): array
+    {
+        $configs = $this->configs();
+        $payment = is_array($configs['payment'] ?? null) ? $configs['payment'] : [];
+        $wechat = is_array($payment['wechat'] ?? null) ? $payment['wechat'] : [];
+        $alipay = is_array($payment['alipay'] ?? null) ? $payment['alipay'] : [];
+        $decrypt = fn(string $field): string => $this->decryptSecret((string) ($field), self::SECRET_DOMAIN_PAYMENT);
+        return [
+            'wechat' => [
+                'enabled' => !empty($wechat['enabled']),
+                'mchid' => trim((string) ($wechat['mchid'] ?? '')),
+                'appid' => trim((string) ($wechat['appid'] ?? '')),
+                'serialNo' => trim((string) ($wechat['serialNo'] ?? '')),
+                'privateKey' => $decrypt((string) ($wechat['privateKey'] ?? '')),
+                'apiV3Key' => $decrypt((string) ($wechat['apiV3Key'] ?? '')),
+                'publicKey' => trim((string) ($wechat['publicKey'] ?? '')),
+                'publicKeyId' => trim((string) ($wechat['publicKeyId'] ?? '')),
+                'notifyUrl' => trim((string) ($wechat['notifyUrl'] ?? '')),
+            ],
+            'alipay' => [
+                'enabled' => !empty($alipay['enabled']),
+                'appId' => trim((string) ($alipay['appId'] ?? '')),
+                'privateKey' => $decrypt((string) ($alipay['privateKey'] ?? '')),
+                'publicKey' => trim((string) ($alipay['publicKey'] ?? '')),
+                'notifyUrl' => trim((string) ($alipay['notifyUrl'] ?? '')),
+                'returnUrl' => trim((string) ($alipay['returnUrl'] ?? '')),
+            ],
         ];
     }
 
@@ -3107,18 +3256,368 @@ class Api extends BaseController
         ]);
     }
 
-    /** 公开下载：按资源 key 定位私有文件，附加原始文件名 */
+    /** 公开下载：免费资源直接放行；付费资源凭访客 token 校验已购订单 */
     public function downloadArticleResource(string $key)
     {
         if (!preg_match('/^[a-f0-9-]{36}\.([a-z0-9]+)$/i', $key, $matches)
             || !in_array(strtolower($matches[1]), self::ARTICLE_RESOURCE_EXTS, true)) {
             return $this->fail('资源地址无效', 400);
         }
+        $resource = $this->resourceByKey($key);
+        if ($resource !== [] && ($resource['mode'] ?? '') === 'paid') {
+            $visitor = $this->visitorFromToken();
+            if ($visitor === []) {
+                return $this->fail('请先登记访客身份后再下载付费资源', 403);
+            }
+            $paid = Db::name('payment_order')
+                ->where('visitor_id', (string) $visitor['id'])
+                ->where('resource_key', $key)
+                ->where('status', 'paid')
+                ->find();
+            if (!$paid) {
+                return $this->fail('尚未购买该资源或订单未完成', 403);
+            }
+        }
         $path = $this->articleResourceDir() . DIRECTORY_SEPARATOR . $key;
         if (!is_file($path)) {
             return $this->fail('资源不存在', 404);
         }
         return download($path, $this->articleResourceName($key));
+    }
+
+    /** 按资源 key 反查文章 config 中的 resource 节点 */
+    private function resourceByKey(string $key): array
+    {
+        foreach (Db::name('article')->whereNull('delete_time')->field('config')->select() as $row) {
+            $config = json_decode((string) ($row['config'] ?? ''), true);
+            $resource = is_array($config) ? ($config['resource'] ?? null) : null;
+            if (is_array($resource) && ($resource['key'] ?? '') === $key) {
+                return $resource;
+            }
+        }
+        return [];
+    }
+
+    /* ---------------- 付费资源订单与支付网关 ---------------- */
+
+    /**
+     * 创建支付订单：公开接口，凭访客 token 识别购买者。
+     * 已购则直接返回 paid；否则新建 pending 订单并调用渠道路由。
+     */
+    public function createPaymentOrder()
+    {
+        $visitor = $this->visitorFromToken();
+        if ($visitor === []) {
+            return $this->fail('请先登记访客身份', 403);
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $articleId = trim((string) ($payload['articleId'] ?? ''));
+        $channel = trim((string) ($payload['channel'] ?? ''));
+        $device = trim((string) ($payload['device'] ?? 'pc'));
+        if (!in_array($channel, ['wechat', 'alipay'], true)) {
+            return $this->fail('不支持的支付方式');
+        }
+
+        $article = Db::name('article')->where('id', $articleId)->whereNull('delete_time')->find();
+        if (!$article) {
+            return $this->fail('文章不存在', 404);
+        }
+        $articleData = is_array($article) ? $article : $article->toArray();
+        $config = json_decode((string) ($articleData['config'] ?? ''), true);
+        $resource = is_array($config) ? ($config['resource'] ?? null) : null;
+        if (!is_array($resource) || ($resource['mode'] ?? '') !== 'paid') {
+            return $this->fail('该文章没有可购买的付费资源');
+        }
+        $resourceKey = (string) ($resource['key'] ?? '');
+        $amountCent = (int) ($resource['amountCent'] ?? 0);
+        if ($resourceKey === '' || $amountCent <= 0) {
+            return $this->fail('资源未设置有效的购买金额');
+        }
+
+        $visitorId = (string) $visitor['id'];
+        if ($this->hasPaidOrder($visitorId, $resourceKey)) {
+            return $this->ok([
+                'status' => 'paid',
+                'paid' => true,
+                'message' => '已购买，可直接下载',
+            ]);
+        }
+
+        $payConfig = $this->paymentConfig();
+        $cfg = $payConfig[$channel];
+        if (empty($cfg['enabled'])) {
+            return $this->fail(($channel === 'wechat' ? '微信支付' : '支付宝') . '暂未开放');
+        }
+
+        $orderNo = $this->paymentOrderNo();
+        $description = mb_substr('资源购买-' . (string) ($articleData['title'] ?? 'BitSpark'), 0, 100);
+        $orderId = $this->uuid();
+        Db::name('payment_order')->insert([
+            'id' => $orderId,
+            'order_no' => $orderNo,
+            'article_id' => $articleId,
+            'resource_key' => $resourceKey,
+            'visitor_id' => $visitorId,
+            'amount_cent' => $amountCent,
+            'channel' => $channel,
+            'status' => 'pending',
+            'expire_time' => date('Y-m-d H:i:s', time() + 1800),
+            'create_time' => date('Y-m-d H:i:s'),
+            'update_time' => date('Y-m-d H:i:s'),
+        ]);
+
+        try {
+            if ($channel === 'wechat') {
+                $wechat = new \app\common\WechatPay($cfg);
+                if (!$wechat->configured()) {
+                    throw new \RuntimeException('微信支付配置不完整');
+                }
+                $result = $wechat->nativeOrder($orderNo, $amountCent, $description, $this->clientIp());
+                Db::name('payment_order')->where('id', $orderId)->update(['qr_code' => $result['codeUrl']]);
+                return $this->ok([
+                    'orderNo' => $orderNo,
+                    'status' => 'pending',
+                    'channel' => 'wechat',
+                    'payType' => 'qrcode',
+                    'codeUrl' => $result['codeUrl'],
+                    'amountCent' => $amountCent,
+                ]);
+            }
+
+            // 支付宝：电脑网站支付 / 手机网站支付，统一返回可跳转的支付表单
+            $client = $this->alipayClient($cfg);
+            if ($cfg['appId'] === '' || $cfg['privateKey'] === '') {
+                throw new \RuntimeException('支付宝配置不完整');
+            }
+            $isMobile = $device === 'h5';
+            $request = $isMobile ? new \AlipayTradeWapPayRequest() : new \AlipayTradePagePayRequest();
+            $biz = [
+                'out_trade_no' => $orderNo,
+                'total_amount' => number_format($amountCent / 100, 2, '.', ''),
+                'subject' => $description,
+                'product_code' => $isMobile ? 'QUICK_WAP_WAY' : 'FAST_INSTANT_TRADE_PAY',
+            ];
+            $request->setBizContent((string) json_encode($biz, JSON_UNESCAPED_UNICODE));
+            $request->setNotifyUrl($cfg['notifyUrl']);
+            $request->setReturnUrl($cfg['returnUrl']);
+            $form = $client->pageExecute($request, 'POST');
+            return $this->ok([
+                'orderNo' => $orderNo,
+                'status' => 'pending',
+                'channel' => 'alipay',
+                'payType' => 'form',
+                'formHtml' => $form,
+                'amountCent' => $amountCent,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('支付下单失败: ' . $e->getMessage());
+            // 下单失败关闭订单，避免残留 pending 记录
+            Db::name('payment_order')->where('id', $orderId)->update(['status' => 'closed']);
+            return $this->fail('支付下单失败：' . $e->getMessage(), 500);
+        }
+    }
+
+    /** 构造支付宝 SDK 客户端：私钥与支付宝公钥由运行时解密配置注入 */
+    private function alipayClient(array $cfg): \AopClient
+    {
+        if (!class_exists(\AopClient::class)) {
+            throw new \RuntimeException('支付宝 SDK 未安装，请在后端执行 composer install');
+        }
+        $client = new \AopClient();
+        $client->appId = $cfg['appId'];
+        $client->rsaPrivateKey = $cfg['privateKey'];
+        $client->alipayrsaPublicKey = $cfg['publicKey'];
+        $client->signType = 'RSA2';
+        $client->gatewayUrl = 'https://openapi.alipay.com/gateway.do';
+        $client->format = 'json';
+        $client->charset = 'UTF-8';
+        return $client;
+    }
+
+    /** 订单状态查询：仅本人订单；pending 时主动向渠道查单兜底 */
+    public function paymentOrderStatus(string $orderNo)
+    {
+        $visitor = $this->visitorFromToken();
+        if ($visitor === []) {
+            return $this->fail('请先登记访客身份', 403);
+        }
+        $order = Db::name('payment_order')->where('order_no', $orderNo)->find();
+        if (!$order || (string) $order['visitor_id'] !== (string) $visitor['id']) {
+            return $this->fail('订单不存在', 404);
+        }
+        $status = (string) $order['status'];
+        if ($status === 'pending') {
+            $status = $this->syncPaymentOrder($order);
+        }
+        return $this->ok([
+            'orderNo' => $orderNo,
+            'status' => $status,
+            'paid' => $status === 'paid',
+            'amountCent' => (int) $order['amount_cent'],
+            'channel' => (string) $order['channel'],
+        ]);
+    }
+
+    /** 主动查单：微信 queryOrder / 支付宝 trade.query；成功则幂等落库 */
+    private function syncPaymentOrder(array $order): string
+    {
+        $status = (string) $order['status'];
+        if ($status !== 'pending') {
+            return $status;
+        }
+        // 超时未支付自动关单
+        if (!empty($order['expire_time']) && strtotime((string) $order['expire_time']) < time()) {
+            Db::name('payment_order')->where('id', $order['id'])->update(['status' => 'closed']);
+            return 'closed';
+        }
+        try {
+            $payConfig = $this->paymentConfig();
+            if ($order['channel'] === 'wechat') {
+                $wechat = new \app\common\WechatPay($payConfig['wechat']);
+                if (!$wechat->configured()) {
+                    return $status;
+                }
+                $result = $wechat->queryOrder((string) $order['order_no']);
+                if (($result['trade_state'] ?? '') === 'SUCCESS') {
+                    $this->markOrderPaid($order, (string) ($result['transaction_id'] ?? ''));
+                    return 'paid';
+                }
+            } else {
+                $cfg = $payConfig['alipay'];
+                if ($cfg['appId'] === '' || $cfg['privateKey'] === '') {
+                    return $status;
+                }
+                $client = $this->alipayClient($cfg);
+                $request = new \AlipayTradeQueryRequest();
+                $request->setBizContent((string) json_encode(['out_trade_no' => (string) $order['order_no']], JSON_UNESCAPED_UNICODE));
+                $response = $client->execute($request);
+                $body = $response->alipay_trade_query_response ?? null;
+                if ($body && in_array((string) ($body->trade_status ?? ''), ['TRADE_SUCCESS', 'TRADE_FINISHED'], true)) {
+                    $this->markOrderPaid($order, (string) ($body->trade_no ?? ''));
+                    return 'paid';
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('主动查单未完成: ' . $e->getMessage());
+        }
+        return $status;
+    }
+
+    /** 订单支付成功落库：状态幂等，仅在 pending 时更新 */
+    private function markOrderPaid(array $order, string $tradeNo = ''): void
+    {
+        if ((string) $order['status'] !== 'pending') {
+            return;
+        }
+        Db::name('payment_order')->where('id', $order['id'])->where('status', 'pending')->update([
+            'status' => 'paid',
+            'trade_no' => mb_substr($tradeNo, 0, 64),
+            'paid_time' => date('Y-m-d H:i:s'),
+            'update_time' => date('Y-m-d H:i:s'),
+        ]);
+    }
+
+    /** 微信支付回调：验签 → 解密 resource → 幂等落库；应答须符合微信 APIv3 格式 */
+    public function wechatPayNotify()
+    {
+        $body = (string) $this->request->getContent();
+        // HTTP 头大小写不敏感，统一按小写键名收集后映射到验签所需的固定键
+        $rawHeaders = [];
+        foreach ($this->request->header() as $name => $value) {
+            $rawHeaders[strtolower(str_replace('_', '-', $name))] = is_array($value) ? implode(',', $value) : (string) $value;
+        }
+        $normalized = [];
+        foreach (['timestamp', 'nonce', 'signature', 'serial'] as $field) {
+            $value = $rawHeaders['wechatpay-' . $field] ?? '';
+            if ($value !== '') {
+                $normalized['Wechatpay-' . ucfirst($field)] = $value;
+            }
+        }
+        $payConfig = $this->paymentConfig();
+        if (empty($payConfig['wechat']['enabled'])) {
+            return json(['code' => 'FAIL', 'message' => '支付未配置'], 401);
+        }
+        $wechat = new \app\common\WechatPay($payConfig['wechat']);
+        if (!$wechat->verifySignature($normalized, $body)) {
+            Log::warning('微信回调验签失败');
+            return json(['code' => 'FAIL', 'message' => '签名验证失败'], 401);
+        }
+        $payload = json_decode($body, true);
+        if (!is_array($payload) || ($payload['event_type'] ?? '') !== 'TRANSACTION.SUCCESS') {
+            return json(['code' => 'SUCCESS', 'message' => 'OK']);
+        }
+        $resource = $wechat->decryptResource(is_array($payload['resource'] ?? null) ? $payload['resource'] : []);
+        $orderNo = (string) ($resource['out_trade_no'] ?? '');
+        $tradeState = (string) ($resource['trade_state'] ?? '');
+        $order = $orderNo !== '' ? Db::name('payment_order')->where('order_no', $orderNo)->find() : null;
+        if ($order && $tradeState === 'SUCCESS') {
+            $this->markOrderPaid(is_array($order) ? $order : $order->toArray(), (string) ($resource['transaction_id'] ?? ''));
+        }
+        return json(['code' => 'SUCCESS', 'message' => 'OK']);
+    }
+
+    /** 支付宝异步通知：RSA2 验签 → 校验金额与商户号 → 幂等落库；应答 success/failure */
+    public function alipayNotify()
+    {
+        $params = $this->request->post();
+        if (!is_array($params) || $params === []) {
+            return 'failure';
+        }
+        $payConfig = $this->paymentConfig();
+        if (empty($payConfig['alipay']['enabled'])) {
+            return 'failure';
+        }
+        try {
+            $client = $this->alipayClient($payConfig['alipay']);
+            $signOk = $client->rsaCheckV1($params, '', 'RSA2');
+        } catch (\Throwable $e) {
+            Log::warning('支付宝回调验签异常: ' . $e->getMessage());
+            return 'failure';
+        }
+        if (!$signOk) {
+            Log::warning('支付宝回调验签失败');
+            return 'failure';
+        }
+        $orderNo = trim((string) ($params['out_trade_no'] ?? ''));
+        $tradeStatus = (string) ($params['trade_status'] ?? '');
+        if (!in_array($tradeStatus, ['TRADE_SUCCESS', 'TRADE_FINISHED'], true)) {
+            return 'success';
+        }
+        $order = $orderNo !== '' ? Db::name('payment_order')->where('order_no', $orderNo)->find() : null;
+        if (!$order) {
+            return 'success';
+        }
+        $orderData = is_array($order) ? $order : $order->toArray();
+        // 核对商户号与金额，防止伪造通知
+        if ((string) ($params['app_id'] ?? '') !== $payConfig['alipay']['appId']
+            || (int) round((float) ($params['total_amount'] ?? 0) * 100) !== (int) $orderData['amount_cent']) {
+            Log::warning('支付宝回调金额/商户号不匹配 order=' . $orderNo);
+            return 'failure';
+        }
+        $this->markOrderPaid($orderData, (string) ($params['trade_no'] ?? ''));
+        return 'success';
+    }
+
+    /** 生成商户订单号：时间 + 随机，保证唯一且可读 */
+    private function paymentOrderNo(): string
+    {
+        return 'BS' . date('YmdHis') . strtoupper(bin2hex(random_bytes(5)));
+    }
+
+    /** 查询当前访客对某资源是否已有支付成功订单 */
+    private function hasPaidOrder(string $visitorId, string $resourceKey): bool
+    {
+        if ($visitorId === '') {
+            return false;
+        }
+        return (bool) Db::name('payment_order')
+            ->where('visitor_id', $visitorId)
+            ->where('resource_key', $resourceKey)
+            ->where('status', 'paid')
+            ->find();
     }
 
     private function articleResourceDir(): string
@@ -3787,6 +4286,10 @@ class Api extends BaseController
                     'key' => $key,
                     'name' => mb_substr($name, 0, 255),
                     'size' => max(0, min((int) ($rawResource['size'] ?? 0), self::ARTICLE_RESOURCE_MAX_SIZE)),
+                    // 付费金额用整数分存储，上限 100 万元；免费资源金额恒为 0
+                    'amountCent' => $mode === 'paid'
+                        ? max(0, min((int) ($rawResource['amountCent'] ?? 0), 100000000))
+                        : 0,
                 ];
             }
         }
@@ -4277,6 +4780,7 @@ class Api extends BaseController
                 'key' => (string) ($resource['key'] ?? ''),
                 'name' => (string) ($resource['name'] ?? ''),
                 'size' => (int) ($resource['size'] ?? 0),
+                'amountCent' => (int) ($resource['amountCent'] ?? 0),
                 'url' => '/api/article/resource/' . (string) ($resource['key'] ?? ''),
             ] : null;
             $item['cateList'] = [];
@@ -4668,6 +5172,32 @@ class Api extends BaseController
             'createTime' => (string) ($row['create_time'] ?? ''),
             'updateTime' => (string) ($row['update_time'] ?? ''),
         ], $this->rows('visitor', 'create_time desc'));
+    }
+
+    /** 后台支付订单列表：按创建时间倒序，关联文章标题与访客账号 */
+    private function adminPaymentOrders(): array
+    {
+        $titles = Db::name('article')->column('title', 'id');
+        $visitors = Db::name('visitor')->column('username', 'id');
+        $list = [];
+        foreach ($this->rows('payment_order', 'create_time desc') as $row) {
+            $list[] = [
+                'id' => (string) $row['id'],
+                'orderNo' => (string) $row['order_no'],
+                'articleId' => (string) $row['article_id'],
+                'articleTitle' => (string) ($titles[$row['article_id']] ?? ''),
+                'resourceKey' => (string) $row['resource_key'],
+                'visitorId' => (string) $row['visitor_id'],
+                'visitor' => (string) ($visitors[$row['visitor_id']] ?? ''),
+                'amountCent' => (int) $row['amount_cent'],
+                'channel' => (string) $row['channel'],
+                'status' => (string) $row['status'],
+                'tradeNo' => (string) $row['trade_no'],
+                'paidTime' => $row['paid_time'] ? (string) $row['paid_time'] : '',
+                'createTime' => (string) $row['create_time'],
+            ];
+        }
+        return $list;
     }
 
     private function adminSettings(array $configs): array

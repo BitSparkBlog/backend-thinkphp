@@ -455,7 +455,7 @@ AI 长文推理常超过 nginx 默认 60 秒，若心跳仍不足以避免 502�
 
 ## 数据库
 
-共 26 张表，按业务分组：
+共 27 张表，按业务分组：
 
 - 权限：管理员
 - 内容：文章、分类、标签及关联表、评论
@@ -463,6 +463,7 @@ AI 长文推理常超过 nginx 默认 60 秒，若心跳仍不足以避免 502�
 - 展示：相册、照片、友链、赞助档位、赞助记录、品牌、足迹、里程碑、装备、RSS
 - 配置：站点配置、关于我分段、简历分段
 - 统计：后台动态日志、月度访问统计
+- 支付：付费资源订单（`bs_payment_order`）
 
 `bs_config.watermark` 保存图片水印配置，`database/bitspark.sql` 已含默认值；旧库缺该配置时，后台首次保存「图片水印」会自动写入。
 
@@ -471,6 +472,43 @@ AI 长文推理常超过 nginx 默认 60 秒，若心跳仍不足以避免 502�
 UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数字ID}")`，保证相同源数据可稳定重建关联关系。
 
 种子数据内置账号 `admin` 与 `editor`，口令均为 `admin123`。**仅用于本地开发，生产环境务必更换口令。**
+
+### 付费资源与支付（微信 / 支付宝）
+
+文章可绑定单个附件并标记「免费 / 付费」，付费金额以整数分存入 `bs_article.config.resource.amountCent`。免费资源公开下载；付费资源下载接口凭访客 token 校验 `bs_payment_order` 的已支付订单，未购买返回 403。
+
+支付配置在后台「站点管理 → 支付配置」填写，存于 `bs_config.payment`：微信商户私钥 / APIv3 密钥、支付宝应用私钥用 AES-256-GCM 加密（依赖 `JWT_SECRET`），公钥与商户号明文；密钥不回显，留空表示保持原值。支付渠道：
+
+- **微信支付**：官方 APIv3 普通商户 Native 扫码，RSA2048 请求签名 + 微信支付公钥验签 + APIv3 密钥解密回调，主动查单兜底。
+- **支付宝**：官方 SDK（`alipay-sdk-packagist/alipay-sdk-php`），电脑网站支付 `alipay.trade.page.pay` 与手机网站支付 `alipay.trade.wap.pay`，RSA2 签名与异步通知验签。
+
+回调地址为公网可访问路径：微信 `/api/payment/notify/wechat`、支付宝 `/api/payment/notify/alipay`，需在各自开放平台配置一致。回调验签通过后才写库，状态更新幂等。
+
+**旧库升级**：`database/bitspark.sql` 已含订单表；已有库需执行以下建表语句（幂等判断后再执行）：
+
+```sql
+CREATE TABLE IF NOT EXISTS `bs_payment_order` (
+  `id` char(36) NOT NULL,
+  `order_no` varchar(64) NOT NULL COMMENT '商户订单号',
+  `article_id` char(36) NOT NULL,
+  `resource_key` varchar(64) NOT NULL,
+  `visitor_id` char(36) NOT NULL DEFAULT '',
+  `amount_cent` int(10) UNSIGNED NOT NULL DEFAULT 0 COMMENT '金额（分）',
+  `channel` varchar(16) NOT NULL DEFAULT '' COMMENT 'wechat/alipay',
+  `status` varchar(16) NOT NULL DEFAULT 'pending' COMMENT 'pending/paid/closed',
+  `qr_code` varchar(512) NOT NULL DEFAULT '',
+  `trade_no` varchar(64) NOT NULL DEFAULT '',
+  `paid_time` datetime NULL DEFAULT NULL,
+  `expire_time` datetime NULL DEFAULT NULL,
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_order_no` (`order_no`),
+  KEY `idx_visitor_resource` (`visitor_id`, `resource_key`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='文章资源支付订单';
+```
+
+支付密钥依赖 `JWT_SECRET` 加密，部署前请确认 `.env` 已设置强随机值；更换 `JWT_SECRET` 会导致已保存密钥无法解密，需重新配置。
 
 ## 当前限制
 
