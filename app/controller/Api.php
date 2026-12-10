@@ -412,6 +412,8 @@ class Api extends BaseController
                 return ['adminAlbums' => $this->adminAlbums()];
             case 'links':
                 return ['adminLinks' => $this->adminLinks()];
+            case 'visitors':
+                return ['adminVisitors' => $this->adminVisitors()];
             case 'settings':
                 return [
                     'adminSettings' => $this->adminSettings($configs),
@@ -4314,6 +4316,7 @@ class Api extends BaseController
             'adminMessages' => $this->adminMessages(),
             'adminAlbums' => $this->adminAlbums(),
             'adminLinks' => $this->adminLinks(),
+            'adminVisitors' => $this->adminVisitors(),
             'adminActivities' => $this->adminActivities(),
             'adminSettings' => $this->adminSettings($configs),
             'adminAiSettings' => $this->aiSettingsView($configs),
@@ -4536,6 +4539,22 @@ class Api extends BaseController
             'status' => in_array($link['status'] ?? '', ['approved', 'pending', 'spam'], true) ? $link['status'] : 'approved',
             'date' => substr((string) $link['createTime'], 0, 10),
         ], $this->simple('link'));
+    }
+
+    /** 后台访客档案：仅输出真实字段，IP 哈希截断展示，坐标缺失留空由前端显示占位 */
+    private function adminVisitors(): array
+    {
+        return array_map(fn($row) => [
+            'id' => (string) $row['id'],
+            'username' => (string) ($row['username'] ?? ''),
+            'nickname' => (string) ($row['nickname'] ?? ''),
+            'avatar' => (string) ($row['avatar'] ?? ''),
+            'ipHash' => substr((string) ($row['ip_hash'] ?? ''), 0, 8),
+            'longitude' => $row['longitude'] ?? null,
+            'latitude' => $row['latitude'] ?? null,
+            'createTime' => (string) ($row['create_time'] ?? ''),
+            'updateTime' => (string) ($row['update_time'] ?? ''),
+        ], $this->rows('visitor', 'create_time desc'));
     }
 
     private function adminSettings(array $configs): array
