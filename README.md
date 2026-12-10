@@ -524,7 +524,7 @@ UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数�
 
 回调地址为公网可访问路径：微信 `/api/payment/notify/wechat`、支付宝 `/api/payment/notify/alipay`，需在各自开放平台配置一致。回调验签通过后才写库，状态更新幂等。
 
-**旧库升级**：`database/bitspark.sql` 已含订单表；已有库需执行以下建表语句（幂等判断后再执行）：
+**旧库升级**：`database/bitspark.sql` 已含订单表；已有库需执行以下建表语句（幂等判断后再执行）。注意先 `USE` 站点实际使用的库（报错里的 `blog` 就是当前库名）：
 
 ```sql
 CREATE TABLE IF NOT EXISTS `bs_payment_order` (
@@ -544,7 +544,8 @@ CREATE TABLE IF NOT EXISTS `bs_payment_order` (
   `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_order_no` (`order_no`),
-  KEY `idx_visitor_resource` (`visitor_id`, `resource_key`, `status`)
+  KEY `idx_visitor_resource` (`visitor_id`, `resource_key`, `status`),
+  KEY `idx_status_time` (`status`, `create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='文章资源支付订单';
 ```
 
