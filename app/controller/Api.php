@@ -3055,11 +3055,11 @@ class Api extends BaseController
                 Log::warning('[GEO] visitorMe | 未取得坐标，本次未回填 id=' . $row['id']);
             }
         }
-        // token 缺失或失效时补发，让前端可无感续期
+        // token 始终回传：有效则原样带回，失效/缺失才补发，避免前端把空串写回身份槽
         $auth = (string) $this->request->header('Authorization', '');
         $valid = str_starts_with($auth, 'Bearer ') && $this->verifyVisitorToken(substr($auth, 7)) !== [];
         return $this->ok([
-            'token' => $valid ? '' : $this->issueVisitorToken((string) $row['id']),
+            'token' => $valid ? substr($auth, 7) : $this->issueVisitorToken((string) $row['id']),
             'id' => (string) $row['id'],
             'nickname' => (string) ($row['nickname'] ?? '') ?: (string) ($row['username'] ?? ''),
             'avatar' => (string) ($row['avatar'] ?? ''),
