@@ -442,7 +442,12 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 | `swiper` | swiper | 首页轮播、后台轮播保存后刷新 |
 | `cateList` | cateList | 页头、分类页、数据页 |
 | `tagList` | tagList | 标签页、数据页、搜索 |
-| `articleList` | articleList | 首页、文章、分类、标签、搜索 |
+| `articleList` | articleList + articlePagination | 首页、分类页、标签页、搜索（服务端分页） |
+| `articleDetail` | articleDetail + articlePrev + articleNext | 文章详情页、页面 SEO |
+| `articleRandom` | articleRandomList | 随机推荐 |
+| `articleHot` | articleHotList | 热门文章侧栏 |
+| `articleArchive` | articleArchive | 数据页按月归档 |
+| `articleCalendar` | articleCalendar | 关于我页热力图 |
 | `commentList` | commentList | 文章页、最新评论侧栏 |
 | `recordList` | recordList | 闪念页、闪念侧栏 |
 | `about` | about | 关于我、技术栈侧栏 |
@@ -451,6 +456,31 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 | `sponsorTiers` / `sponsorRecords` / `brandPartners` | 对应赞助数据 | 赞助页与后台保存后刷新 |
 | `footprint` / `milestone` / `fishpond` / `echoes` / `equipment` | 对应列表 | 足迹、里程碑、鱼塘、回声、装备 |
 | `resume` / `my` | resumeData / about | 简历、关于我 |
+
+`articleList` 支持查询参数：
+
+```text
+page        页码，默认 1
+pageSize    每页条数，默认 10，最大 100
+cateId      按分类过滤
+tagId       按标签过滤
+keyword     按标题 / 摘要 / 标签名过滤，只返回前 8 条搜索结果
+home=true   排除 status=no_home 的文章
+excludeId   排除指定文章（随机推荐用）
+```
+
+返回示例：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "articleList": [],
+    "articlePagination": { "page": 1, "pageSize": 10, "total": 0, "totalPages": 0 }
+  }
+}
+```
 
 `base` / `shell` / `home` / `article` / `cate` / `tags` / `tag` / `data` / `sponsor` 仅作为旧版 `public/dist` 的兼容 section 保留；新前端源码已不再调用，下一次彻底重建产物后可移除。
 

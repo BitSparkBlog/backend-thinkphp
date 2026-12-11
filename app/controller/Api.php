@@ -160,10 +160,11 @@ class Api extends BaseController
         return $this->ok($data);
     }
 
-    /** 全站公共数据：全站壳层组件依赖，应用启动时加载一次 */
+    /** 前台数据：按数据域单独请求，文章列表支持分页与筛选参数 */
     public function siteSection(string $section)
     {
-        $data = $this->buildSiteSection($section);
+        $params = request()->param();
+        $data = $this->buildSiteSection($section, is_array($params) ? $params : []);
         return $data === null ? $this->fail('未知的数据版块', 404) : $this->ok($data);
     }
 
@@ -314,7 +315,7 @@ class Api extends BaseController
         return $points;
     }
 
-    private function buildSiteSection(string $section): ?array
+    private function buildSiteSection(string $section, array $params = []): ?array
     {
         $configs = $this->configs();
         switch ($section) {
@@ -340,7 +341,17 @@ class Api extends BaseController
             case 'tagList':
                 return ['tagList' => $this->tagList()];
             case 'articleList':
-                return ['articleList' => $this->articleRows()];
+                return $this->articleListSection($params);
+            case 'articleDetail':
+                return $this->articleDetailSection($params);
+            case 'articleRandom':
+                return $this->articleRandomSection($params);
+            case 'articleHot':
+                return $this->articleHotSection($params);
+            case 'articleArchive':
+                return ['articleArchive' => $this->articleArchive()];
+            case 'articleCalendar':
+                return ['articleCalendar' => $this->articleCalendar()];
             case 'commentList':
                 return ['commentList' => $this->comments(true)];
             case 'recordList':
@@ -4854,60 +4865,7 @@ class Api extends BaseController
 
     private function articles(array $cateMap, array $tagMap): array
     {
-        $cateLinks = Db::name('article_cate')->select()->toArray();
-        $tagLinks = Db::name('article_tag')->select()->toArray();
-        $catesByArticle = [];
-        $tagsByArticle = [];
-        foreach ($cateLinks as $link) {
-            $catesByArticle[$link['article_id']][] = $link['cate_id'];
-        }
-        foreach ($tagLinks as $link) {
-            $tagsByArticle[$link['article_id']][] = $link['tag_id'];
-        }
-
-        // comment_count 冗余字段长期未回写，读取时按文章实时统计，避免前台显示 0
-        $commentCounts = [];
-        foreach (Db::name('comment')
-            ->whereNull('delete_time')
-            ->where('status', 'approved')
-            ->field('article_id, COUNT(*) AS cnt')
-            ->group('article_id')
-            ->select()
-            ->toArray() as $row) {
-            $commentCounts[$row['article_id']] = (int) $row['cnt'];
-        }
-
-        $list = [];
-        foreach ($this->rows('article') as $row) {
-            $item = $this->camel($row);
-            $item['commentCount'] = $commentCounts[$row['id']] ?? 0;
-            // SEO 存在扩展 config 中，抬到顶层方便前后台统一读取
-            $config = is_array($row['config'] ?? null) ? $row['config'] : (array) ($row['config'] ?? []);
-            $item['seoDescription'] = trim((string) ($config['seoDescription'] ?? ''));
-            $item['keywords'] = trim((string) ($config['keywords'] ?? ''));
-            $resource = $config['resource'] ?? null;
-            $item['resource'] = is_array($resource) ? [
-                'mode' => (string) ($resource['mode'] ?? ''),
-                'key' => (string) ($resource['key'] ?? ''),
-                'name' => (string) ($resource['name'] ?? ''),
-                'size' => (int) ($resource['size'] ?? 0),
-                'amountCent' => (int) ($resource['amountCent'] ?? 0),
-                'url' => '/api/article/resource/' . (string) ($resource['key'] ?? ''),
-            ] : null;
-            $item['cateList'] = [];
-            foreach ($catesByArticle[$row['id']] ?? [] as $cateId) {
-                if (isset($cateMap[$cateId])) {
-                    $item['cateList'][] = $this->mapCate($cateMap[$cateId]);
-                }
-            }
-            $item['tagList'] = [];
-            foreach ($tagsByArticle[$row['id']] ?? [] as $tagId) {
-                if (isset($tagMap[$tagId])) {
-                    $item['tagList'][] = $this->mapTag($tagMap[$tagId]);
-                }
-            }
-            $list[] = $item;
-        }
+        $list = $this->decorateArticles($this->rows('article'), $cateMap, $tagMap);
         // 置顶优先，其次按创建时间倒序：与前台首页/分类页展示顺序保持一致
         usort($list, static function (array $a, array $b): int {
             $top = (int) ($b['isTop'] ?? 0) <=> (int) ($a['isTop'] ?? 0);
@@ -5413,6 +5371,260 @@ class Api extends BaseController
         $cateRows = $this->rows('cate');
         $tagRows = $this->rows('tag');
         return $this->articles(array_column($cateRows, null, 'id'), array_column($tagRows, null, 'id'));
+    }
+
+    /** 文章分页：按筛选条件在数据库层 LIMIT，不再一次性返回全站文章 */
+    private function articleListSection(array $params): array
+    {
+        $page = max(1, min(100000, (int) ($params['page'] ?? 1)));
+        $pageSize = max(1, min(100, (int) ($params['pageSize'] ?? 10)));
+        $query = $this->articleQuery($params);
+        $total = (clone $query)->count();
+        $totalPages = $total > 0 ? (int) ceil($total / $pageSize) : 0;
+        if ($page > $totalPages && $totalPages > 0) {
+            $page = $totalPages;
+        }
+
+        $rows = (clone $query)
+            ->order('is_top desc, create_time desc')
+            ->page($page, $pageSize)
+            ->select()
+            ->toArray();
+        $cateMap = array_column($this->rows('cate'), null, 'id');
+        $tagMap = array_column($this->rows('tag'), null, 'id');
+
+        return [
+            'articleList' => $this->decorateArticles($rows, $cateMap, $tagMap),
+            'articlePagination' => [
+                'page' => $page,
+                'pageSize' => $pageSize,
+                'total' => (int) $total,
+                'totalPages' => $totalPages,
+            ],
+        ];
+    }
+
+    /** 单篇文章 + 按置顶/时间顺序的上一篇/下一篇，避免详情页拉全量列表 */
+    private function articleDetailSection(array $params): array
+    {
+        $id = trim((string) ($params['id'] ?? ''));
+        if ($id === '') {
+            return ['articleDetail' => null, 'articlePrev' => null, 'articleNext' => null];
+        }
+        $row = $this->findArticleRow($id);
+        if (!$row) {
+            return ['articleDetail' => null, 'articlePrev' => null, 'articleNext' => null];
+        }
+        $cateMap = array_column($this->rows('cate'), null, 'id');
+        $tagMap = array_column($this->rows('tag'), null, 'id');
+        $detail = $this->decorateArticles([$row], $cateMap, $tagMap)[0] ?? null;
+
+        return [
+            'articleDetail' => $detail,
+            'articlePrev' => $this->articleNeighbor($row, 'prev', $cateMap, $tagMap),
+            'articleNext' => $this->articleNeighbor($row, 'next', $cateMap, $tagMap),
+        ];
+    }
+
+    /** 随机推荐：数据库随机取若干条，前端不再按全量列表本地洗牌 */
+    private function articleRandomSection(array $params): array
+    {
+        $size = max(1, min(20, (int) ($params['size'] ?? 6)));
+        $query = Db::name('article')->whereNull('delete_time');
+        $excludeId = trim((string) ($params['excludeId'] ?? ''));
+        if ($excludeId !== '') {
+            $query->where('id', '<>', $excludeId);
+        }
+        $rows = $query->orderRaw('RAND()')->limit($size)->select()->toArray();
+        $cateMap = array_column($this->rows('cate'), null, 'id');
+        $tagMap = array_column($this->rows('tag'), null, 'id');
+
+        return ['articleRandomList' => $this->decorateArticles($rows, $cateMap, $tagMap)];
+    }
+
+    /** 热门文章：按阅读数倒序限条返回，侧栏不再依赖全量文章本地排序 */
+    private function articleHotSection(array $params): array
+    {
+        $size = max(1, min(20, (int) ($params['size'] ?? 5)));
+        $rows = Db::name('article')
+            ->whereNull('delete_time')
+            ->order('read_count desc')
+            ->limit($size)
+            ->select()
+            ->toArray();
+        $cateMap = array_column($this->rows('cate'), null, 'id');
+        $tagMap = array_column($this->rows('tag'), null, 'id');
+
+        return ['articleHotList' => $this->decorateArticles($rows, $cateMap, $tagMap)];
+    }
+
+    /** 按月归档：只取归档所需字段，不把正文列表下发到页面 */
+    private function articleArchive(): array
+    {
+        $rows = Db::name('article')
+            ->whereNull('delete_time')
+            ->field('id, title, create_time, content')
+            ->order('create_time desc')
+            ->select()
+            ->toArray();
+        $groups = [];
+        foreach ($rows as $row) {
+            $key = substr((string) ($row['create_time'] ?? ''), 0, 7);
+            if ($key === '' || strlen($key) < 7) {
+                continue;
+            }
+            if (!isset($groups[$key])) {
+                $groups[$key] = [
+                    'year' => (int) substr($key, 0, 4),
+                    'month' => (int) substr($key, 5, 2),
+                    'label' => substr($key, 0, 4) . ' 年 ' . substr($key, 5, 2) . ' 月',
+                    'words' => 0,
+                    'articles' => [],
+                ];
+            }
+            $content = (string) ($row['content'] ?? '');
+            $groups[$key]['words'] += mb_strlen((string) preg_replace('/\s+/u', '', $content));
+            $groups[$key]['articles'][] = [
+                'id' => (string) $row['id'],
+                'title' => (string) ($row['title'] ?? ''),
+                'createTime' => (string) ($row['create_time'] ?? ''),
+            ];
+        }
+        return array_values($groups);
+    }
+
+    /** 文章日历热力图：按创建日期聚合，只下发日期与数量 */
+    private function articleCalendar(): array
+    {
+        $rows = Db::name('article')->whereNull('delete_time')->field('create_time')->select()->toArray();
+        $counts = [];
+        foreach ($rows as $row) {
+            $date = substr((string) ($row['create_time'] ?? ''), 0, 10);
+            if ($date === '') {
+                continue;
+            }
+            $counts[$date] = ($counts[$date] ?? 0) + 1;
+        }
+        $result = [];
+        foreach ($counts as $date => $count) {
+            $result[] = ['date' => $date, 'count' => $count];
+        }
+        return $result;
+    }
+
+    /** 文章列表公共筛选：分类/标签/关键词/首页可见/排除当前文章 */
+    private function articleQuery(array $params)
+    {
+        $query = Db::name('article')->whereNull('delete_time');
+        if (!empty($params['home'])) {
+            $query->where('status', '<>', 'no_home');
+        }
+        if (($params['cateId'] ?? '') !== '') {
+            $ids = Db::name('article_cate')->where('cate_id', (string) $params['cateId'])->column('article_id');
+            $query->whereIn('id', $ids ?: ['__none__']);
+        }
+        if (($params['tagId'] ?? '') !== '') {
+            $ids = Db::name('article_tag')->where('tag_id', (string) $params['tagId'])->column('article_id');
+            $query->whereIn('id', $ids ?: ['__none__']);
+        }
+        if (($params['excludeId'] ?? '') !== '') {
+            $query->where('id', '<>', (string) $params['excludeId']);
+        }
+        if (trim((string) ($params['keyword'] ?? '')) !== '') {
+            $keyword = trim((string) $params['keyword']);
+            $like = '%' . addcslashes($keyword, '%_') . '%';
+            $tagIds = Db::name('tag')->whereLike('name', $like)->column('id');
+            $tagArticleIds = $tagIds
+                ? Db::name('article_tag')->whereIn('tag_id', $tagIds)->column('article_id')
+                : [];
+            $query->where(function ($q) use ($like, $tagArticleIds) {
+                $q->whereLike('title', $like)
+                    ->whereLike('abstract', $like, 'OR')
+                    ->whereOr('id', 'in', $tagArticleIds ?: ['__none__']);
+            });
+        }
+        return $query;
+    }
+
+    /** 置顶优先、时间倒序下的相邻文章；方向与列表索引 prev/next 保持一致 */
+    private function articleNeighbor(array $row, string $direction, array $cateMap, array $tagMap): ?array
+    {
+        $top = (int) ($row['is_top'] ?? 0);
+        $time = (string) ($row['create_time'] ?? '');
+        $query = Db::name('article')->whereNull('delete_time')->where('id', '<>', $row['id']);
+        if ($direction === 'prev') {
+            $query->whereRaw('(is_top > ? OR (is_top = ? AND create_time > ?))', [$top, $top, $time])
+                ->order('is_top asc, create_time asc');
+        } else {
+            $query->whereRaw('(is_top < ? OR (is_top = ? AND create_time < ?))', [$top, $top, $time])
+                ->order('is_top desc, create_time desc');
+        }
+        $neighbor = $query->find();
+        if (!$neighbor) {
+            return null;
+        }
+        $neighbor = is_array($neighbor) ? $neighbor : $neighbor->toArray();
+        return $this->decorateArticles([$neighbor], $cateMap, $tagMap)[0] ?? null;
+    }
+
+    /** 给文章行补分类、标签、评论数与资源信息；供全量/分页/详情共用 */
+    private function decorateArticles(array $rows, array $cateMap, array $tagMap): array
+    {
+        if (!$rows) {
+            return [];
+        }
+        $ids = array_column($rows, 'id');
+        $catesByArticle = [];
+        foreach (Db::name('article_cate')->whereIn('article_id', $ids)->select()->toArray() as $link) {
+            $catesByArticle[$link['article_id']][] = $link['cate_id'];
+        }
+        $tagsByArticle = [];
+        foreach (Db::name('article_tag')->whereIn('article_id', $ids)->select()->toArray() as $link) {
+            $tagsByArticle[$link['article_id']][] = $link['tag_id'];
+        }
+        $commentCounts = [];
+        foreach (Db::name('comment')
+            ->whereNull('delete_time')
+            ->where('status', 'approved')
+            ->whereIn('article_id', $ids)
+            ->field('article_id, COUNT(*) AS cnt')
+            ->group('article_id')
+            ->select()
+            ->toArray() as $row) {
+            $commentCounts[$row['article_id']] = (int) $row['cnt'];
+        }
+
+        $list = [];
+        foreach ($rows as $row) {
+            $item = $this->camel($this->decodeJson('article', $row));
+            $item['commentCount'] = $commentCounts[$row['id']] ?? 0;
+            $config = is_array($item['config'] ?? null) ? $item['config'] : (array) ($item['config'] ?? []);
+            $item['seoDescription'] = trim((string) ($config['seoDescription'] ?? ''));
+            $item['keywords'] = trim((string) ($config['keywords'] ?? ''));
+            $resource = $config['resource'] ?? null;
+            $item['resource'] = is_array($resource) ? [
+                'mode' => (string) ($resource['mode'] ?? ''),
+                'key' => (string) ($resource['key'] ?? ''),
+                'name' => (string) ($resource['name'] ?? ''),
+                'size' => (int) ($resource['size'] ?? 0),
+                'amountCent' => (int) ($resource['amountCent'] ?? 0),
+                'url' => '/api/article/resource/' . (string) ($resource['key'] ?? ''),
+            ] : null;
+            $item['cateList'] = [];
+            foreach ($catesByArticle[$row['id']] ?? [] as $cateId) {
+                if (isset($cateMap[$cateId])) {
+                    $item['cateList'][] = $this->mapCate($cateMap[$cateId]);
+                }
+            }
+            $item['tagList'] = [];
+            foreach ($tagsByArticle[$row['id']] ?? [] as $tagId) {
+                if (isset($tagMap[$tagId])) {
+                    $item['tagList'][] = $this->mapTag($tagMap[$tagId]);
+                }
+            }
+            $list[] = $item;
+        }
+        return $list;
     }
 
     private function tagList(): array
