@@ -1,0 +1,1 @@
+import{d as t,b as a,e as n,f as s,t as c,h as p,j as r,_}from"./index-DhQXDmHL.js";const d={class:"load-more",type:"button"},l=t({__name:"LoadMore",props:{text:{default:"加载更多"}},setup(e){return(m,f)=>{const o=r("AppIcon");return a(),n("button",d,[s("span",null,c(e.text),1),p(o,{name:"angle-down",size:"12px"})])}}}),u=_(l,[["__scopeId","data-v-d397f58f"]]);export{u as L};
