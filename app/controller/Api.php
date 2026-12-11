@@ -1795,15 +1795,24 @@ class Api extends BaseController
         $hasWechatSecret = $this->decryptSecret((string) ($wechat['privateKey'] ?? ''), self::SECRET_DOMAIN_PAYMENT) !== ''
             && $this->decryptSecret((string) ($wechat['apiV3Key'] ?? ''), self::SECRET_DOMAIN_PAYMENT) !== '';
         $hasAlipaySecret = $this->decryptSecret((string) ($alipay['privateKey'] ?? ''), self::SECRET_DOMAIN_PAYMENT) !== '';
+        // 与运行时 WechatPay::configured() 保持一致：serialNo、publicKey 也纳入状态判断，
+        // 避免后台显示「已配置」但下单时判空失败
+        $wechatFullyConfigured = $hasWechatSecret
+            && trim((string) ($wechat['mchid'] ?? '')) !== ''
+            && trim((string) ($wechat['appid'] ?? '')) !== ''
+            && trim((string) ($wechat['serialNo'] ?? '')) !== ''
+            && trim((string) ($wechat['publicKey'] ?? '')) !== '';
         return [
             'wechat' => [
                 'enabled' => !empty($wechat['enabled']),
-                'configured' => $hasWechatSecret && trim((string) ($wechat['mchid'] ?? '')) !== ''
-                    && trim((string) ($wechat['appid'] ?? '')) !== '',
+                'configured' => $wechatFullyConfigured,
                 'mchid' => (string) ($wechat['mchid'] ?? ''),
                 'appid' => (string) ($wechat['appid'] ?? ''),
                 'serialNo' => (string) ($wechat['serialNo'] ?? ''),
                 'publicKeyId' => (string) ($wechat['publicKeyId'] ?? ''),
+                'publicKey' => (string) ($wechat['publicKey'] ?? ''),
+                'privateKey' => $this->decryptSecret((string) ($wechat['privateKey'] ?? ''), self::SECRET_DOMAIN_PAYMENT),
+                'apiV3Key' => $this->decryptSecret((string) ($wechat['apiV3Key'] ?? ''), self::SECRET_DOMAIN_PAYMENT),
                 'notifyUrl' => (string) ($wechat['notifyUrl'] ?? ''),
                 'updatedAt' => (string) ($wechat['updatedAt'] ?? ''),
             ],
@@ -1811,6 +1820,8 @@ class Api extends BaseController
                 'enabled' => !empty($alipay['enabled']),
                 'configured' => $hasAlipaySecret && trim((string) ($alipay['appId'] ?? '')) !== '',
                 'appId' => (string) ($alipay['appId'] ?? ''),
+                'publicKey' => (string) ($alipay['publicKey'] ?? ''),
+                'privateKey' => $this->decryptSecret((string) ($alipay['privateKey'] ?? ''), self::SECRET_DOMAIN_PAYMENT),
                 'notifyUrl' => (string) ($alipay['notifyUrl'] ?? ''),
                 'returnUrl' => (string) ($alipay['returnUrl'] ?? ''),
                 'updatedAt' => (string) ($alipay['updatedAt'] ?? ''),
