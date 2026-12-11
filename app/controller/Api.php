@@ -1647,7 +1647,7 @@ class Api extends BaseController
                 'title' => $payload['title'],
                 'abstract' => $payload['abstract'] !== '' ? $payload['abstract'] : $this->abstractFromContent($payload['content']),
                 'content' => $payload['content'],
-                'cover' => '',
+                'cover' => $payload['cover'],
                 'author' => $payload['author'] !== '' ? $payload['author'] : 'Sam',
                 'status' => $payload['status'],
                 'type' => 'default',
@@ -1699,6 +1699,7 @@ class Api extends BaseController
                 'title' => $payload['title'],
                 'abstract' => $payload['abstract'] !== '' ? $payload['abstract'] : $this->abstractFromContent($payload['content']),
                 'content' => $payload['content'],
+                'cover' => $payload['cover'],
                 'status' => $payload['status'],
                 'is_top' => $payload['top'] ? 1 : 0,
                 'config' => $this->articleConfig($payload, is_array($decoded) ? $decoded : []),
@@ -4297,6 +4298,11 @@ class Api extends BaseController
         }
         $seoDescription = trim((string) ($payload['seoDescription'] ?? ''));
         $keywords = trim((string) ($payload['keywords'] ?? ''));
+        // 封面未上传时由正文首图兜底，后台与前台统一读取 cover 字段
+        $cover = $this->normalizeCover((string) ($payload['cover'] ?? ''));
+        if ($cover === '') {
+            $cover = $this->coverFromContent($content);
+        }
         $resource = null;
         if (isset($payload['resource']) && is_array($payload['resource'])) {
             $rawResource = $payload['resource'];
@@ -4330,6 +4336,7 @@ class Api extends BaseController
         return [
             'title' => $title,
             'content' => $content,
+            'cover' => $cover,
             'abstract' => $abstract,
             'seoDescription' => $seoDescription,
             'keywords' => $keywords,
@@ -4435,6 +4442,42 @@ class Api extends BaseController
         $plain = strip_tags($plain);
         $plain = preg_replace('/\s+/u', ' ', $plain) ?? '';
         return mb_substr(trim($plain), 0, 160);
+    }
+
+    /** 正文首图：Markdown 图片与 HTML img 按出现位置取最早一张 */
+    private function coverFromContent(string $content): string
+    {
+        $source = preg_replace('/```[\s\S]*?```/', '', $content) ?? $content;
+        $candidates = [];
+        if (preg_match('/!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["\'][^"\']*["\'])?\s*\)/i', $source, $match, PREG_OFFSET_CAPTURE)) {
+            $url = ($match[1][0] ?? '') !== '' ? $match[1][0] : ($match[2][0] ?? '');
+            $candidates[] = [$match[0][1], $url];
+        }
+        if (preg_match('/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $source, $match, PREG_OFFSET_CAPTURE)) {
+            $url = ($match[1][0] ?? '') !== '' ? $match[1][0] : (($match[2][0] ?? '') !== '' ? $match[2][0] : ($match[3][0] ?? ''));
+            $candidates[] = [$match[0][1], $url];
+        }
+        usort($candidates, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+        foreach ($candidates as [, $url]) {
+            $cover = $this->normalizeCover((string) $url);
+            if ($cover !== '') {
+                return $cover;
+            }
+        }
+        return '';
+    }
+
+    /** 封面只接受 http(s) 或本站相对路径，排除 javascript/data 等危险协议 */
+    private function normalizeCover(string $value): string
+    {
+        $value = trim(html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ($value === '' || mb_strlen($value) > 255 || preg_match('/^(javascript|data|vbscript):/i', $value)) {
+            return '';
+        }
+        if (preg_match('#^https?://[^\s]+$#i', $value)) {
+            return $value;
+        }
+        return str_starts_with($value, '/') && !str_starts_with($value, '//') ? $value : '';
     }
 
     private function findAdminArticle(string $id): array
@@ -5107,6 +5150,7 @@ class Api extends BaseController
             'id' => $article['id'],
             'title' => $article['title'],
             'content' => $article['content'] ?? '',
+            'cover' => $article['cover'] ?? '',
             'seoDescription' => $article['seoDescription'] ?? '',
             'keywords' => $article['keywords'] ?? '',
             'resource' => $article['resource'] ?? null,
