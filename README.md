@@ -555,7 +555,12 @@ UUID 采用确定性生成：`uuid.uuid5(NAMESPACE_DNS, "bitspark:{表}:{原数�
 
 ### 付费资源与支付（微信 / 支付宝）
 
-文章可绑定单个附件并标记「免费 / 付费」，附件上限 60MB（白名单见 `Api::ARTICLE_RESOURCE_EXTS`），付费金额以整数分存入 `bs_article.config.resource.amountCent`。免费资源公开下载；付费资源下载接口凭访客 token 校验 `bs_payment_order` 的已支付订单，未购买返回 403。
+文章可绑定单个附加资源并标记「免费 / 付费」，来源二选一：
+
+- **上传文件**：上限 60MB（白名单见 `Api::ARTICLE_RESOURCE_EXTS`）。
+- **填写链接**：任意 http(s) 地址，存于 `config.resource.link`，`kind=link`。链接型 key 由 URL 派生（`link-<md5>`），无需占用服务器存储。
+
+付费金额以整数分存入 `bs_article.config.resource.amountCent`。免费资源可直接访问；付费资源走 `/api/article/resource/<key>`，凭访客 token 校验 `bs_payment_order` 的已支付订单，未购买返回 403。付费链接的真实地址不写入前台数据（脱敏），仅在校验通过由该接口以 JSON 返回 `{url, name}`，前端新窗打开；后台编辑仍可读取真实地址。文件型付费则返回文件流下载。
 
 > 服务端 PHP 还需同步调整上传限制，否则大文件会在进入接口前被 PHP 拦截并提示「上传文件大小超过了最大值！」：`upload_max_filesize = 60M`、`post_max_size = 70M`、`memory_limit` 不低于 `post_max_size`。宝塔面板在对应 PHP 版本的「配置修改 / 上传限制」中设置后重启 PHP。前端也会在 60MB 时提前拦截并提示。
 

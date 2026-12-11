@@ -3331,19 +3331,21 @@ class Api extends BaseController
     /** 公开下载：免费资源直接放行；付费资源凭访客 token 校验已购订单 */
     public function downloadArticleResource(string $key)
     {
-        if (!preg_match('/^[a-f0-9-]{36}\.([a-z0-9]+)$/i', $key, $matches)
-            || !in_array(strtolower($matches[1]), self::ARTICLE_RESOURCE_EXTS, true)) {
+        $isLink = preg_match('/^link-[a-f0-9]{32}$/i', $key) === 1;
+        $isFile = preg_match('/^[a-f0-9-]{36}\.([a-z0-9]+)$/i', $key, $matches) === 1
+            && in_array(strtolower($matches[1]), self::ARTICLE_RESOURCE_EXTS, true);
+        if (!$isLink && !$isFile) {
             return $this->fail('资源地址无效', 400);
         }
         $resource = $this->resourceByKey($key);
-        // 查不到归属的资源一律拒绝，避免未绑定文章的文件被直接下载
+        // 查不到归属的资源一律拒绝，避免未绑定文章的资源被直接访问
         if ($resource === []) {
             return $this->fail('资源不存在', 404);
         }
         if (($resource['mode'] ?? '') === 'paid') {
             $visitor = $this->visitorFromToken();
             if ($visitor === []) {
-                return $this->fail('请先登记访客身份后再下载付费资源', 403);
+                return $this->fail('请先登记访客身份后再访问付费资源', 403);
             }
             $paid = Db::name('payment_order')
                 ->where('visitor_id', (string) $visitor['id'])
@@ -3354,11 +3356,38 @@ class Api extends BaseController
                 return $this->fail('尚未购买该资源或订单未完成', 403);
             }
         }
+        // 链接型：校验通过后返回真实地址，避免未购用户从页面源码直接拿到链接
+        if ($isLink || ($resource['kind'] ?? 'file') === 'link') {
+            $linkUrl = trim((string) ($resource['link'] ?? ''));
+            if (!$this->isHttpUrl($linkUrl)) {
+                return $this->fail('资源链接无效', 404);
+            }
+            return $this->ok([
+                'url' => $linkUrl,
+                'name' => (string) ($resource['name'] ?? ''),
+            ]);
+        }
         $path = $this->articleResourceDir() . DIRECTORY_SEPARATOR . $key;
         if (!is_file($path)) {
             return $this->fail('资源不存在', 404);
         }
         return download($path, $this->articleResourceName($key));
+    }
+
+    /** 仅接受 http/https 绝对地址，防止 javascript: 等协议注入 */
+    private function isHttpUrl(string $url): bool
+    {
+        if ($url === '' || mb_strlen($url) > 2000) {
+            return false;
+        }
+        return filter_var($url, FILTER_VALIDATE_URL) !== false
+            && preg_match('/^https?:\/\//i', $url) === 1;
+    }
+
+    /** 链接型资源 key：由 URL 稳定派生，编辑时改名称不影响已购订单关联 */
+    private function linkResourceKey(string $url): string
+    {
+        return 'link-' . md5($url);
     }
 
     /** 按资源 key 反查文章 config 中的 resource 节点 */
@@ -4357,21 +4386,40 @@ class Api extends BaseController
         if (isset($payload['resource']) && is_array($payload['resource'])) {
             $rawResource = $payload['resource'];
             $mode = (string) ($rawResource['mode'] ?? '');
-            $key = (string) ($rawResource['key'] ?? '');
+            $kind = (string) ($rawResource['kind'] ?? 'file');
             $name = trim((string) ($rawResource['name'] ?? ''));
-            if (in_array($mode, ['free', 'paid'], true)
-                && preg_match('/^[a-f0-9-]{36}\.([a-z0-9]+)$/i', $key, $extMatch)
-                && in_array(strtolower($extMatch[1]), self::ARTICLE_RESOURCE_EXTS, true)) {
-                $resource = [
-                    'mode' => $mode,
-                    'key' => $key,
-                    'name' => mb_substr($name, 0, 255),
-                    'size' => max(0, min((int) ($rawResource['size'] ?? 0), self::ARTICLE_RESOURCE_MAX_SIZE)),
-                    // 付费金额用整数分存储，上限 100 万元；免费资源金额恒为 0
-                    'amountCent' => $mode === 'paid'
-                        ? max(0, min((int) ($rawResource['amountCent'] ?? 0), 100000000))
-                        : 0,
-                ];
+            $amountCent = $mode === 'paid'
+                ? max(0, min((int) ($rawResource['amountCent'] ?? 0), 100000000))
+                : 0;
+            if (in_array($mode, ['free', 'paid'], true) && $kind === 'link') {
+                // 链接型资源：保存外链地址，付费订单仍以生成的 key 关联校验
+                $linkUrl = trim((string) ($rawResource['link'] ?? ''));
+                if ($this->isHttpUrl($linkUrl)) {
+                    $linkKey = $this->linkResourceKey($linkUrl);
+                    $resource = [
+                        'kind' => 'link',
+                        'mode' => $mode,
+                        'key' => $linkKey,
+                        'name' => mb_substr($name !== '' ? $name : parse_url($linkUrl, PHP_URL_HOST), 0, 255),
+                        'link' => mb_substr($linkUrl, 0, 2000),
+                        'size' => 0,
+                        'amountCent' => $amountCent,
+                    ];
+                }
+            } elseif (in_array($mode, ['free', 'paid'], true)) {
+                // 文件型资源：沿用 uuid.扩展名 的 key 与白名单校验
+                $key = (string) ($rawResource['key'] ?? '');
+                if (preg_match('/^[a-f0-9-]{36}\.([a-z0-9]+)$/i', $key, $extMatch)
+                    && in_array(strtolower($extMatch[1]), self::ARTICLE_RESOURCE_EXTS, true)) {
+                    $resource = [
+                        'kind' => 'file',
+                        'mode' => $mode,
+                        'key' => $key,
+                        'name' => mb_substr($name, 0, 255),
+                        'size' => max(0, min((int) ($rawResource['size'] ?? 0), self::ARTICLE_RESOURCE_MAX_SIZE)),
+                        'amountCent' => $amountCent,
+                    ];
+                }
             }
         }
         if (mb_strlen($title) > 255 || mb_strlen($category) > 64
@@ -5150,7 +5198,8 @@ class Api extends BaseController
             'cover' => $article['cover'] ?? '',
             'seoDescription' => $article['seoDescription'] ?? '',
             'keywords' => $article['keywords'] ?? '',
-            'resource' => $article['resource'] ?? null,
+            // 后台回填用原始 config：付费链接的真实地址不能对前台下发，但编辑必须可见
+            'resource' => $this->adminResource($article),
             'category' => $article['cateList'][0]['name'] ?? '',
             'tags' => array_column($article['tagList'], 'name'),
             'author' => $article['author'] ?? '',
@@ -5602,14 +5651,7 @@ class Api extends BaseController
             $item['seoDescription'] = trim((string) ($config['seoDescription'] ?? ''));
             $item['keywords'] = trim((string) ($config['keywords'] ?? ''));
             $resource = $config['resource'] ?? null;
-            $item['resource'] = is_array($resource) ? [
-                'mode' => (string) ($resource['mode'] ?? ''),
-                'key' => (string) ($resource['key'] ?? ''),
-                'name' => (string) ($resource['name'] ?? ''),
-                'size' => (int) ($resource['size'] ?? 0),
-                'amountCent' => (int) ($resource['amountCent'] ?? 0),
-                'url' => '/api/article/resource/' . (string) ($resource['key'] ?? ''),
-            ] : null;
+            $item['resource'] = is_array($resource) ? $this->publicResource($resource) : null;
             $item['cateList'] = [];
             foreach ($catesByArticle[$row['id']] ?? [] as $cateId) {
                 if (isset($cateMap[$cateId])) {
@@ -5625,6 +5667,50 @@ class Api extends BaseController
             $list[] = $item;
         }
         return $list;
+    }
+
+    /** 后台资源输出：从原始 config 还原，付费链接等敏感字段对编辑可见 */
+    private function adminResource(array $article): ?array
+    {
+        $config = $article['config'] ?? null;
+        $config = is_array($config) ? $config : (array) $config;
+        $resource = $config['resource'] ?? null;
+        if (!is_array($resource)) {
+            return null;
+        }
+        $kind = ($resource['kind'] ?? 'file') === 'link' ? 'link' : 'file';
+        $key = (string) ($resource['key'] ?? '');
+        return [
+            'kind' => $kind,
+            'mode' => (string) ($resource['mode'] ?? ''),
+            'key' => $key,
+            'name' => (string) ($resource['name'] ?? ''),
+            'size' => (int) ($resource['size'] ?? 0),
+            'amountCent' => (int) ($resource['amountCent'] ?? 0),
+            'link' => $kind === 'link' ? (string) ($resource['link'] ?? '') : '',
+            'url' => '/api/article/resource/' . $key,
+        ];
+    }
+
+    /** 前台资源输出：付费链接不下发真实地址，购买后凭 token 走解锁接口获取 */
+    private function publicResource(array $resource): array
+    {
+        $kind = ($resource['kind'] ?? 'file') === 'link' ? 'link' : 'file';
+        $mode = (string) ($resource['mode'] ?? '');
+        $key = (string) ($resource['key'] ?? '');
+        $item = [
+            'kind' => $kind,
+            'mode' => $mode,
+            'key' => $key,
+            'name' => (string) ($resource['name'] ?? ''),
+            'size' => (int) ($resource['size'] ?? 0),
+            'amountCent' => (int) ($resource['amountCent'] ?? 0),
+            'url' => '/api/article/resource/' . $key,
+        ];
+        if ($kind === 'link') {
+            $item['link'] = $mode === 'paid' ? '' : (string) ($resource['link'] ?? '');
+        }
+        return $item;
     }
 
     private function tagList(): array
