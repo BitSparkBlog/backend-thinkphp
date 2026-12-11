@@ -4812,6 +4812,11 @@ class Api extends BaseController
             }
             $list[] = $item;
         }
+        // 置顶优先，其次按创建时间倒序：与前台首页/分类页展示顺序保持一致
+        usort($list, static function (array $a, array $b): int {
+            $top = (int) ($b['isTop'] ?? 0) <=> (int) ($a['isTop'] ?? 0);
+            return $top !== 0 ? $top : strcmp((string) ($b['createTime'] ?? ''), (string) ($a['createTime'] ?? ''));
+        });
         return $list;
     }
 
