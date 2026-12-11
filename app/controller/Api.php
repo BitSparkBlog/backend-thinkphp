@@ -84,7 +84,7 @@ class Api extends BaseController
     ];
 
     private const NO_SOFT_DELETE = [
-        'article_cate', 'article_tag', 'config', 'about_section', 'resume',
+        'article_cate', 'article_tag', 'config', 'about_section', 'resume', 'payment_order',
     ];
 
     private const ORDERS = [
