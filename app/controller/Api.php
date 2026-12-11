@@ -2813,7 +2813,8 @@ class Api extends BaseController
             $keepIds[] = $id;
         }
 
-        $deleteQuery = Db::name($resource);
+        // 始终带 where：提交空表时 whereNotIn 不会生成条件，ThinkPHP 会报「缺少更新条件」
+        $deleteQuery = Db::name($resource)->whereNull('delete_time');
         if ($keepIds !== []) {
             $deleteQuery->whereNotIn('id', $keepIds);
         }
