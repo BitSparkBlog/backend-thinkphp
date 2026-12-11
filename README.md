@@ -151,7 +151,8 @@ DEFAULT_LANG = zh-cn
 - `.env` 已加入 `.gitignore`，不要提交；文件权限建议 `600`，仅运行用户可读。
 - AI 编写密钥不在 `.env` 配置，部署后在后台「系统设置 → AI 编写」填写，服务端 AES-256-GCM 加密入库。
 - 更换 `JWT_SECRET` 会使所有令牌失效（需重新登录），也会让已加密的 AI 密钥无法解密（需重新填写）。
-- 访客 IP 解析经纬度（存 `bs_visitor.longitude/latitude`）的高德 Key 在后台「系统设置 → 访客定位」填写，服务端 AES-256-GCM 加密入库、明文不回传；到[高德开放平台](https://console.amap.com/dev/key/app)创建应用并申请 **Web 服务 API** 类型 Key（个人开发者免费，仅支持国内 IPv4）。未配置或解析失败时跳过，不影响访客登记；`.env` 的 `AMAP_IP_KEY` 仅作旧配置兜底，新部署无需填写。`bs_visitor` 无坐标的历史记录会在访客下次访问时按 IP 自动补齐；同一 IP 结果缓存 30 天。
+- 访客 IP 解析经纬度（存 `bs_visitor.longitude/latitude`）的高德 Key 在后台「系统设置 → 高德地图 → AMAP_KEY」填写，服务端 AES-256-GCM 加密入库、明文不回传；到[高德开放平台](https://console.amap.com/dev/key/app)创建应用并申请 **Web 服务 API** 类型 Key（个人开发者免费，仅支持国内 IPv4）。未配置或解析失败时跳过，不影响访客登记；`.env` 的 `AMAP_IP_KEY` 仅作旧配置兜底，新部署无需填写。`bs_visitor` 无坐标的历史记录会在访客下次访问时按 IP 自动补齐；同一 IP 结果缓存 30 天。
+- 后台发布闪念的坐标拾取组件使用高德 JSAPI 2.0，在「系统设置 → 高德地图」另外填写 **AMAP_JSAPI_KEY（Web 端 JSAPI 类型 Key）** 与 **AMAP_SECURITY_CODE（JSAPI 安全密钥）**；两者需在高德控制台配套申请，并配置域名白名单。JSAPI Key 必须明文交给浏览器加载地图，因此接口会回显这两个字段，生产环境务必限定后台访问范围。未配置时仍可手动输入「经度,纬度」。前端 `.env.local` 的 `VITE_AMAP_KEY` / `VITE_AMAP_SECURITY_CODE` 仅作本地开发兜底。
 
 ### 5. 添加站点与运行目录
 

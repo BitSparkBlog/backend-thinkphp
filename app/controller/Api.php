@@ -1085,9 +1085,19 @@ class Api extends BaseController
             }
         }
 
+        // JSAPI Key / 安全密钥由浏览器明文加载，留空表示保持原值；仅传空串且不清除时不会误删。
+        $jsapiKey = array_key_exists('jsapiKey', $payload)
+            ? trim((string) $payload['jsapiKey'])
+            : trim((string) ($stored['jsapiKey'] ?? ''));
+        $securityJsCode = array_key_exists('securityJsCode', $payload)
+            ? trim((string) $payload['securityJsCode'])
+            : trim((string) ($stored['securityJsCode'] ?? ''));
+
         $this->setConfigValue('amap', [
             'key' => $cipher,
             'updatedAt' => $cipher !== '' ? date('Y-m-d H:i:s') : '',
+            'jsapiKey' => $jsapiKey,
+            'securityJsCode' => $securityJsCode,
         ]);
         return $this->ok(['amapSettings' => $this->amapSettingsView($this->configs())]);
     }
@@ -1835,7 +1845,10 @@ class Api extends BaseController
         ];
     }
 
-    /** 高德配置：只返回是否配置，密钥始终留在服务端 */
+    /**
+     * 高德配置：Web 服务密钥只回传是否已配置（服务端 IP 定位用，不回明文）。
+     * JSAPI Key / 安全密钥必须明文交给浏览器加载地图，按管理端要求回显。
+     */
     private function amapSettingsView(array $configs): array
     {
         $amap = is_array($configs['amap'] ?? null) ? $configs['amap'] : [];
@@ -1844,6 +1857,8 @@ class Api extends BaseController
         return [
             'configured' => $configured,
             'updatedAt' => (string) ($amap['updatedAt'] ?? ''),
+            'jsapiKey' => trim((string) ($amap['jsapiKey'] ?? '')),
+            'securityJsCode' => trim((string) ($amap['securityJsCode'] ?? '')),
         ];
     }
 
