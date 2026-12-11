@@ -250,17 +250,18 @@ pnpm build
 
 ## 搜索引擎抓取（SEO）
 
-前端是 SPA，`index.html` 里只有空的 `#app`；百度等爬虫基本不执行 JS，直接抓会拿到空页面。`Index` 控制器在输出构建产物时做了服务端预渲染：
+前端是 SPA，`index.html` 里只有空的 `#app`；百度等爬虫基本不执行 JS，直接抓会拿到空页面。`Index` 控制器在输出构建产物时做了服务端预渲染：命中常见搜索引擎 UA 才写入静态正文，普通用户继续拿到 SPA 空壳。
 
 - **所有页面**：用 `bs_config.web_config` 的站点标题、副标题刷新静态 `<title>`，并刷新 `<meta description>` / `<meta keywords>`；SEO 描述为空时依次回退到站长简介、副标题、站点全名，关键词为空时用真实标签名补齐，不再输出空 meta。
 - **首页 `/`**：从数据库读取真实数据，把站点简介、精选专题、最新文章（含摘要与详情链接）和文章分类写进 `#app`，并输出 `canonical`、`og:*`、`WebSite` JSON-LD。
 - **文章页 `/article/<uuid>`**：从数据库读取文章，填入真实标题、SEO 描述/关键词、`canonical`、`og:*`、`Article` JSON-LD，并把 Markdown 正文转成语义化 HTML 写进 `#app`。
-- 静态正文放在 `#app` 内的 `<noscript>` 中：启用 JS 的浏览器不会渲染它，Vue 挂载时直接接管，不出现首屏闪烁；不执行 JS 的爬虫仍能在 HTML 源码中解析到同一份内容，不存在 cloaking。
+- 静态正文放在 `#app` 内，并保留完整 `<noscript>` 内容；只有命中 `baiduspider` / `googlebot` / `bingbot` / `sogou` / `360spider` / `bytespider` 等常见搜索引擎 UA 时才注入，普通用户不会先看到 SEO 首屏。
+- 所有 HTML 响应均带 `Vary: User-Agent`；若前面有 CDN / 反向代理，需要把 `User-Agent` 纳入缓存键，或对 HTML 关闭缓存，避免蜘蛛版和普通用户版串缓存。
 - 草稿、审核中、加密文章以及不存在的 ID 不预渲染，回退到普通 SPA 壳。
 
 正文渲染由 `app/common/ArticleHtml.php` 完成，支持标题、代码块、列表、引用、表格、图片与常用行内标记；全部文本转义，图片/链接只放行站内路径与 http(s) 外链。改文章或站点设置后无需重新打包，爬虫下次抓取即为最新内容。
 
-可通过 `curl -A Baiduspider http://<域名>/ | head -40` 查看首页静态内容，`curl -A Baiduspider http://<域名>/article/<uuid> | head -40` 查看文章页。百度若仍展示旧快照（例如资源哈希仍是旧值），需到百度搜索资源平台提交「更新快照 / 重新抓取」，线上文件本身已即时生效。
+可通过 `curl -A Baiduspider http://<域名>/ | head -40` 查看首页静态内容，`curl -A Baiduspider http://<域名>/article/<uuid> | head -40` 查看文章页；不带蜘蛛 UA 或带普通浏览器 UA 时返回 SPA 空壳。百度若仍展示旧快照（例如资源哈希仍是旧值），需到百度搜索资源平台提交「更新快照 / 重新抓取」，线上文件本身已即时生效。
 
 ## 上传压缩（WebP）
 
