@@ -318,6 +318,45 @@ class Api extends BaseController
     {
         $configs = $this->configs();
         switch ($section) {
+            // 细粒度前台数据：每个 section 只返回单个数据域，由页面/组件按需请求
+            case 'webConfig':
+                return ['webConfig' => $this->profileData($configs)['webConfig']];
+            case 'profile':
+                return ['profile' => $this->profileData($configs)['profile']];
+            case 'statis':
+                return ['statis' => $this->statis($configs)];
+            case 'siteStartDate':
+                return ['siteStartDate' => $configs['site_start_date'] ?? ''];
+            case 'typedWords':
+                return ['typedWords' => $configs['typed_words'] ?? []];
+            case 'emojiBag':
+                return ['emojiBag' => $configs['emoji_bag'] ?? []];
+            case 'swiper':
+                return ['swiper' => $configs['swiper'] ?? []];
+            case 'theme':
+                return ['theme' => $configs['theme'] ?? []];
+            case 'cateList':
+                return ['cateList' => $this->cateTree($this->rows('cate'))];
+            case 'tagList':
+                return ['tagList' => $this->tagList()];
+            case 'articleList':
+                return ['articleList' => $this->articleRows()];
+            case 'commentList':
+                return ['commentList' => $this->comments(true)];
+            case 'recordList':
+                return ['recordList' => $this->records()];
+            case 'about':
+                return ['about' => $this->profileData($configs)['about']];
+            case 'visitorGeoList':
+                return ['visitorGeoList' => $this->visitorGeoPoints()];
+            case 'sponsorTiers':
+                return ['sponsorTiers' => $this->simple('sponsor_tier')];
+            case 'sponsorRecords':
+                return ['sponsorRecords' => $this->simple('sponsor_record')];
+            case 'brandPartners':
+                return ['brandPartners' => $this->simple('brand_partner')];
+
+            // 以下聚合 section 仅兼容旧版 dist；新前端源码不再调用
             case 'base':
                 $profileData = $this->profileData($configs);
                 return [

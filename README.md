@@ -228,7 +228,7 @@ pnpm build
 部署完成后逐项验证：
 
 1. `https://域名/` 显示前端首页（HUD 风格），不是 ThinkPHP 欢迎页，也不是 503 提示。
-2. `https://域名/api/site/base` 返回 `{"code":0,"message":"ok",...}` JSON，不是 HTML。
+2. `https://域名/api/site/webConfig` 返回 `{"code":0,"message":"ok",...}` JSON，不是 HTML。
 3. `https://域名/article/<任意UUID>` 直接刷新仍返回前端页面。
 4. 访问后台 `/superadmin`，用 `admin / admin123` 登录后立即修改口令；再到「系统设置 → AI 编写」填写密钥。
 5. 上传一张 JPG / PNG 头像，确认 `storage/uploads/avatar/` 下生成 `.webp` 文件（GIF 保持 `.gif`）。
@@ -428,20 +428,31 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 ### 前台 section 清单
 
-应用启动只请求 `base` 与 `shell`（全站壳层依赖），其余由对应页面各自请求：
+新前端不再请求启动阶段的公共壳层聚合接口；应用立即挂载，站点级、页面级和组件级数据都按数据域单独请求：
 
-| section | 返回数据 | 使用页面 |
+| section | 返回数据 | 使用位置 |
 | --- | --- | --- |
-| `base` | profile / webConfig / statis / siteStartDate / typedWords / emojiBag / swiper / theme | 全站启动 |
-| `shell` | cateList / tagList / articleList / commentList / recordList / about | 全站启动（页头、侧栏、页脚、搜索） |
-| `home` | wallList / articleList / cateList / tagList | 首页 |
-| `article` | articleList / commentList | 文章详情 |
-| `cate` / `tags` / `tag` | cateList 或 tagList + articleList | 分类页、标签页 |
-| `data` | statis / siteStartDate / cateList / tagList / articleList | 数据统计 |
-| `album` / `wall` / `record` | albumList / wallList / recordList | 相册、留言墙、闪念 |
-| `friend` / `sponsor` / `footprint` / `milestone` | friendList / sponsorTiers / sponsorRecords / brandPartners / footprintList / milestoneList | 友链、赞助、足迹、里程碑 |
-| `fishpond` / `echoes` / `equipment` | rssList / echoList / equipmentList | 鱼塘、回声、装备 |
+| `webConfig` | webConfig | App（favicon / 标题 / 页头 / 页脚） |
+| `profile` | profile | App、首页与足迹地图 |
+| `theme` | theme | App（显示设置默认值） |
+| `statis` | statis | 首页、数据页、侧栏 |
+| `siteStartDate` | siteStartDate | 数据页、侧栏运行时间 |
+| `typedWords` | typedWords | 首页 |
+| `emojiBag` | emojiBag | 文章评论 |
+| `swiper` | swiper | 首页轮播、后台轮播保存后刷新 |
+| `cateList` | cateList | 页头、分类页、数据页 |
+| `tagList` | tagList | 标签页、数据页、搜索 |
+| `articleList` | articleList | 首页、文章、分类、标签、搜索 |
+| `commentList` | commentList | 文章页、最新评论侧栏 |
+| `recordList` | recordList | 闪念页、闪念侧栏 |
+| `about` | about | 关于我、技术栈侧栏 |
+| `visitorGeoList` | visitorGeoList | 首页访客地图 |
+| `album` / `wall` / `record` / `friend` | albumList / wallList / recordList / friendList | 相册、留言墙、闪念、友链 |
+| `sponsorTiers` / `sponsorRecords` / `brandPartners` | 对应赞助数据 | 赞助页与后台保存后刷新 |
+| `footprint` / `milestone` / `fishpond` / `echoes` / `equipment` | 对应列表 | 足迹、里程碑、鱼塘、回声、装备 |
 | `resume` / `my` | resumeData / about | 简历、关于我 |
+
+`base` / `shell` / `home` / `article` / `cate` / `tags` / `tag` / `data` / `sponsor` 仅作为旧版 `public/dist` 的兼容 section 保留；新前端源码已不再调用，下一次彻底重建产物后可移除。
 
 ### 后台 section 清单
 
