@@ -616,6 +616,9 @@ class Api extends BaseController
         $mode = (string) ($payload['mode'] ?? 'article');
         $title = trim((string) ($payload['title'] ?? ''));
         $content = trim((string) ($payload['content'] ?? ''));
+        // 目标字数：非法值回退默认 5000，限制在 200~20000 避免模型输出失控
+        $wordCount = filter_var($payload['wordCount'] ?? 5000, FILTER_VALIDATE_INT);
+        $wordCount = $wordCount !== false && $wordCount >= 200 && $wordCount <= 20000 ? (int) $wordCount : 5000;
         if ($prompt === '') {
             return ['error' => '请输入写作要求', 'status' => 400];
         }
@@ -652,6 +655,10 @@ class Api extends BaseController
             'meta' => '你是技术博客编辑。根据给定正文，生成文章的标题、标签、引言和关键词，优化标题使其准确、简洁、有吸引力。只输出一个 JSON 对象，不要输出代码块标记或任何其他文字，格式为：{"title":"优化后的标题","tags":"标签1、标签2、标签3","abstract":"80到160字的中文引言摘要","keywords":"关键词1, 关键词2, 关键词3"}。tags 用顿号分隔、3到5个；keywords 用英文逗号分隔、3到5个；abstract 概括正文核心内容、不出现 Markdown 标记。',
             default => '你是资深技术博客作者。根据标题和写作要求写一篇完整中文 Markdown 文章，包含引言和正文分节。' . $outputRule,
         };
+        // 元数据模式只输出 JSON，篇幅约束不适用
+        if ($mode !== 'meta') {
+            $system .= "篇幅目标：全文约 {$wordCount} 字（中文字符），请据此充分展开，避免明显少于目标字数。";
+        }
         $userText = "文章标题：{$title}\n写作要求：{$prompt}";
         if ($content !== '') {
             $limit = $mode === 'meta' ? 20000 : 8000;
