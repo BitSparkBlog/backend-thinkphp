@@ -622,7 +622,7 @@ class Api extends BaseController
         if (mb_strlen($prompt) > 2000) {
             return ['error' => '写作要求不能超过 2000 字', 'status' => 400];
         }
-        if (!in_array($mode, ['outline', 'article', 'continue', 'polish'], true)) {
+        if (!in_array($mode, ['outline', 'article', 'continue', 'polish', 'meta'], true)) {
             return ['error' => '不支持的写作模式', 'status' => 400];
         }
 
@@ -649,11 +649,14 @@ class Api extends BaseController
             'outline' => '你是技术博客编辑。根据标题和写作要求输出 Markdown 格式的文章大纲，使用 ## / ### 标题和 - 列表，不要写完整段落。' . $outputRule,
             'continue' => '你是资深技术博客作者。根据已有正文和写作要求续写后续内容，保持文风与 Markdown 结构一致，只输出续写部分，不要重复已有内容。' . $outputRule,
             'polish' => '你是资深技术编辑。润色改写给定正文，修正语病、提升表达与结构，保留原有 Markdown 结构和代码块，只输出润色后的完整正文。' . $outputRule,
+            'meta' => '你是技术博客编辑。根据给定正文，生成文章的标题、标签、引言和关键词，优化标题使其准确、简洁、有吸引力。只输出一个 JSON 对象，不要输出代码块标记或任何其他文字，格式为：{"title":"优化后的标题","tags":"标签1、标签2、标签3","abstract":"80到160字的中文引言摘要","keywords":"关键词1, 关键词2, 关键词3"}。tags 用顿号分隔、3到5个；keywords 用英文逗号分隔、3到5个；abstract 概括正文核心内容、不出现 Markdown 标记。',
             default => '你是资深技术博客作者。根据标题和写作要求写一篇完整中文 Markdown 文章，包含引言和正文分节。' . $outputRule,
         };
         $userText = "文章标题：{$title}\n写作要求：{$prompt}";
         if ($content !== '') {
-            $userText .= "\n现有正文：\n" . mb_substr($content, 0, 8000);
+            $limit = $mode === 'meta' ? 20000 : 8000;
+            $label = $mode === 'meta' ? '文章正文' : '现有正文';
+            $userText .= "\n{$label}：\n" . mb_substr($content, 0, $limit);
         }
 
         return [
@@ -4313,10 +4316,14 @@ class Api extends BaseController
             return null;
         }
 
+        // 引言与 SEO 描述统一：列表与详情页都展示 SEO 描述；留空时回退正文截取
+        $abstract = $seoDescription !== ''
+            ? $seoDescription
+            : (trim((string) ($payload['abstract'] ?? '')) ?: $this->abstractFromContent($content));
         return [
             'title' => $title,
             'content' => $content,
-            'abstract' => trim((string) ($payload['abstract'] ?? '')),
+            'abstract' => $abstract,
             'seoDescription' => $seoDescription,
             'keywords' => $keywords,
             'category' => $category,
