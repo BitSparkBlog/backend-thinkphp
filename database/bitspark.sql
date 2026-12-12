@@ -532,6 +532,11 @@ CREATE TABLE `bs_sponsor_record`  (
   INDEX `idx_time`(`time`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '赞助记录' ROW_FORMAT = DYNAMIC;
 
+-- 旧库升级：线上已存在的库若 bs_sponsor_record 无 url 列，去掉下方注释执行此语句补列。
+-- 全新导入本文件无需执行，上方 CREATE TABLE 已包含 url 列。
+-- ALTER TABLE `bs_sponsor_record`
+-- ADD COLUMN `url` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '网站地址' AFTER `tier`;
+
 -- ----------------------------
 -- Records of bs_sponsor_record
 -- ----------------------------
