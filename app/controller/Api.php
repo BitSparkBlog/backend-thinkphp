@@ -696,14 +696,14 @@ class Api extends BaseController
             : rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
         $model = $ai['model'] !== '' ? $ai['model'] : trim((string) env('AI_MODEL', 'deepseek-chat'));
 
-        // 统一输出约束：只返回可直接落库的 Markdown 原文，结尾不附加任何非正文内容
-        $outputRule = '只输出可直接使用的 Markdown 原文，不要用代码块把整篇内容包裹起来（正文内部必要的代码块除外）；结尾不要添加任何修饰词、结语、总结或解释性文字，输出完正文即停止。';
+        // 统一输出约束：只返回可直接落库的 Markdown 原文，开头不写引言、结尾不写结语
+        $outputRule = '只输出可直接使用的 Markdown 原文，不要用代码块把整篇内容包裹起来（正文内部必要的代码块除外）。结构要求：开头不要写"引言/前言/导语/概述"之类的开场段落，直接用 ## 二级标题进入正文分节；结尾不要写"结语/总结/小结/后记"之类的收尾段落，也不要添加任何修饰词或解释性文字，正文写完即停止。';
         $system = match ($mode) {
             'outline' => '你是技术博客编辑。根据标题和写作要求输出 Markdown 格式的文章大纲，使用 ## / ### 标题和 - 列表，不要写完整段落。' . $outputRule,
             'continue' => '你是资深技术博客作者。根据已有正文和写作要求续写后续内容，保持文风与 Markdown 结构一致，只输出续写部分，不要重复已有内容。' . $outputRule,
             'polish' => '你是资深技术编辑。润色改写给定正文，修正语病、提升表达与结构，保留原有 Markdown 结构和代码块，只输出润色后的完整正文。' . $outputRule,
             'meta' => '你是技术博客编辑。根据给定正文，生成文章的标题、标签、引言和关键词，优化标题使其准确、简洁、有吸引力。只输出一个 JSON 对象，不要输出代码块标记或任何其他文字，格式为：{"title":"优化后的标题","tags":"标签1、标签2、标签3","abstract":"80到160字的中文引言摘要","keywords":"关键词1, 关键词2, 关键词3"}。tags 用顿号分隔、3到5个；keywords 用英文逗号分隔、3到5个；abstract 概括正文核心内容、不出现 Markdown 标记。',
-            default => '你是资深技术博客作者。根据标题和写作要求写一篇完整中文 Markdown 文章，包含引言和正文分节。' . $outputRule,
+            default => '你是资深技术博客作者。根据标题和写作要求写一篇完整中文 Markdown 文章，直接进入正文分节展开。' . $outputRule,
         };
         // 元数据模式只输出 JSON，篇幅约束不适用
         if ($mode !== 'meta') {
