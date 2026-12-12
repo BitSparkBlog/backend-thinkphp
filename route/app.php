@@ -56,7 +56,8 @@ Route::group(function () {
     Route::post('api/comment', 'api/submitComment');
     Route::post('api/wall', 'api/submitWall');
     Route::post('api/link', 'api/submitLink');
-    Route::post('api/sponsor', 'api/submitSponsor');
+    // 赞助：确认赞助信息后创建支付订单，支付成功回调再写入赞助名单（旧库无 url 列）
+    Route::post('api/sponsor', 'api/createSponsorOrder');
 });
 
 /* ---------------- 后台接口：统一 JWT 鉴权 ---------------- */

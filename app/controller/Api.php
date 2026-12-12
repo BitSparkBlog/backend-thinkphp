@@ -148,6 +148,7 @@ class Api extends BaseController
             'sponsorTiers' => $this->simple('sponsor_tier'),
             'sponsorRecords' => $this->simple('sponsor_record'),
             'brandPartners' => $this->simple('brand_partner'),
+            'paymentChannels' => $this->publicPaymentChannels($configs),
             'footprintList' => $this->simple('footprint'),
             'milestoneList' => $this->simple('milestone'),
             'equipmentList' => $this->simple('equipment'),
@@ -365,6 +366,8 @@ class Api extends BaseController
                 return ['sponsorTiers' => $this->simple('sponsor_tier')];
             case 'sponsorRecords':
                 return ['sponsorRecords' => $this->simple('sponsor_record')];
+            case 'paymentChannels':
+                return ['paymentChannels' => $this->publicPaymentChannels($configs)];
             case 'brandPartners':
                 return ['brandPartners' => $this->simple('brand_partner')];
 
@@ -2088,6 +2091,19 @@ class Api extends BaseController
         ];
     }
 
+    /**
+     * 公开的支付通道状态：只暴露是否已启用且配置完整，绝不返回商户号、密钥等敏感信息。
+     * 前台收银台据此只展示真正可用的通道，避免让用户选了不可用的方式。
+     */
+    private function publicPaymentChannels(array $configs): array
+    {
+        $view = $this->paymentSettingsView($configs);
+        return [
+            'wechat' => !empty($view['wechat']['enabled']) && !empty($view['wechat']['configured']),
+            'alipay' => !empty($view['alipay']['enabled']) && !empty($view['alipay']['configured']),
+        ];
+    }
+
     /** 运行时读取支付配置并解密密钥；未配置的字段为空字符串 */
     private function paymentConfig(): array
     {
@@ -2724,10 +2740,11 @@ class Api extends BaseController
     }
 
     /**
-     * 访客登记赞助：必须已登记访客身份，姓名/头像从访客档案取；
-     * 网站名称与地址由访客填写，金额与档位取自所选档位，提交后直接进入赞助名单。
+     * 访客赞助下单：确认赞助信息后先创建支付订单，支付成功后由回调落赞助名单。
+     * 网站名称/地址暂存到 bs_config.sponsor_pending[orderNo]，等支付成功再写出，
+     * 避免为赞助记录新增 url 列（线上旧库无该列）。姓名/头像从访客档案取，金额由档位决定。
      */
-    public function submitSponsor()
+    public function createSponsorOrder()
     {
         $visitor = $this->visitorFromToken();
         if ($visitor === []) {
@@ -2739,6 +2756,9 @@ class Api extends BaseController
         }
         $siteName = trim((string) ($payload['siteName'] ?? ''));
         $url = trim((string) ($payload['url'] ?? ''));
+        $tierId = trim((string) ($payload['tierId'] ?? ''));
+        $channel = trim((string) ($payload['channel'] ?? ''));
+        $device = trim((string) ($payload['device'] ?? 'pc'));
         if ($siteName === '' || $url === '') {
             return $this->fail('网站名称与网站地址不能为空');
         }
@@ -2748,24 +2768,69 @@ class Api extends BaseController
         if (mb_strlen($siteName) > 64 || mb_strlen($url) > 255) {
             return $this->fail('网站名称或地址超出长度限制');
         }
+        if (!in_array($channel, ['wechat', 'alipay'], true)) {
+            return $this->fail('不支持的支付方式');
+        }
+        $tier = $this->sponsorTier($tierId);
+        if ($tier === []) {
+            return $this->fail('赞助档位不存在', 404);
+        }
+        $amountYuan = (float) ($tier['amount'] ?? 0);
+        // 兼容历史档位：只填了金额文案（price）未填数值时，从文案中提取第一个数字
+        if ($amountYuan <= 0 && preg_match('/\d+(?:\.\d+)?/', (string) ($tier['price'] ?? ''), $matches) === 1) {
+            $amountYuan = (float) $matches[0];
+        }
+        $amountCent = (int) round($amountYuan * 100);
+        if ($amountCent <= 0) {
+            return $this->fail('该档位未设置有效的赞助金额');
+        }
+
+        $payConfig = $this->paymentConfig();
+        $cfg = $payConfig[$channel];
+        if (empty($cfg['enabled'])) {
+            return $this->fail(($channel === 'wechat' ? '微信支付' : '支付宝') . '暂未开放');
+        }
         if ($error = $this->visitorGuard('sponsor')) {
             return $error;
         }
 
-        $tier = $this->sponsorTier((string) ($payload['tierId'] ?? ''));
-        $id = $this->uuid();
-        Db::name('sponsor_record')->insert([
-            'id' => $id,
-            'name' => mb_substr($siteName, 0, 64),
-            'url' => $url,
-            'avatar' => $this->visitorAvatar(''),
-            'amount' => $tier['amount'] ?? 0,
-            'tier' => mb_substr((string) ($tier['name'] ?? ''), 0, 64),
-            'time' => date('Y-m-d'),
-            'message' => mb_substr((string) ($visitor['nickname'] ?? ''), 0, 500),
+        $visitorId = (string) $visitor['id'];
+        $orderNo = $this->paymentOrderNo();
+        $orderId = $this->uuid();
+        $description = mb_substr('赞助支持-' . (string) ($tier['name'] ?? 'BitSpark'), 0, 100);
+        Db::name('payment_order')->insert([
+            'id' => $orderId,
+            'order_no' => $orderNo,
+            'article_id' => '',
+            'resource_key' => 'sponsor:' . $tierId,
+            'visitor_id' => $visitorId,
+            'amount_cent' => $amountCent,
+            'channel' => $channel,
+            'status' => 'pending',
+            'expire_time' => date('Y-m-d H:i:s', time() + 1800),
             'create_time' => date('Y-m-d H:i:s'),
+            'update_time' => date('Y-m-d H:i:s'),
         ]);
-        return $this->ok(['id' => $id]);
+
+        $configs = $this->configs();
+        $pending = is_array($configs['sponsor_pending'] ?? null) ? $configs['sponsor_pending'] : [];
+        $pending[$orderNo] = [
+            'siteName' => mb_substr($siteName, 0, 64),
+            'url' => $url,
+            'tierId' => $tierId,
+            'tierName' => mb_substr((string) ($tier['name'] ?? ''), 0, 64),
+            'amount' => $amountCent / 100,
+            'nickname' => mb_substr((string) ($visitor['nickname'] ?? ''), 0, 500),
+            'avatar' => $this->visitorAvatar(''),
+            'visitorId' => $visitorId,
+        ];
+        // 只保留最近 30 条待支付记录，避免配置无限增长
+        if (count($pending) > 30) {
+            $pending = array_slice($pending, -30, null, true);
+        }
+        $this->setConfigValue('sponsor_pending', $pending);
+
+        return $this->dispatchPaymentOrder($orderId, $orderNo, $amountCent, $description, $channel, $device, $cfg);
     }
 
     /** 按 ID 取赞助档位；未找到返回空数组，金额由服务端档位数据决定，不接受前端传值 */
@@ -3149,7 +3214,7 @@ class Api extends BaseController
             'milestone' => ['title' => 'title', 'tag' => 'tag', 'date' => 'date', 'description' => 'description', 'icon' => 'icon', 'color' => 'color', 'sort' => 'sort', 'images' => 'images'],
             'record' => ['content' => 'content', 'mood' => 'mood', 'location' => 'location', 'likeCount' => 'like_count', 'createTime' => 'create_time', 'images' => 'images'],
             'sponsor_tier' => ['name' => 'name', 'price' => 'price', 'amount' => 'amount', 'color' => 'color', 'icon' => 'icon', 'desc' => 'desc', 'rights' => 'rights', 'hot' => 'is_hot', 'sort' => 'sort'],
-            'sponsor_record' => ['name' => 'name', 'tier' => 'tier', 'amount' => 'amount', 'url' => 'url', 'time' => 'time', 'message' => 'message'],
+            'sponsor_record' => ['name' => 'name', 'tier' => 'tier', 'amount' => 'amount', 'time' => 'time', 'message' => 'message'],
             'brand_partner' => ['name' => 'name', 'logo' => 'logo', 'url' => 'url', 'sort' => 'sort'],
         ];
     }
@@ -3785,6 +3850,22 @@ class Api extends BaseController
             'update_time' => date('Y-m-d H:i:s'),
         ]);
 
+        return $this->dispatchPaymentOrder($orderId, $orderNo, $amountCent, $description, $channel, $device, $cfg);
+    }
+
+    /**
+     * 通用下单网关：资源购买与赞助共用。
+     * 微信返回 Native 二维码链接，支付宝返回可自动提交的表单；失败时关闭订单。
+     */
+    private function dispatchPaymentOrder(
+        string $orderId,
+        string $orderNo,
+        int $amountCent,
+        string $description,
+        string $channel,
+        string $device,
+        array $cfg
+    ) {
         try {
             if ($channel === 'wechat') {
                 $wechat = new \app\common\WechatPay($cfg);
@@ -3922,18 +4003,63 @@ class Api extends BaseController
         return $status;
     }
 
-    /** 订单支付成功落库：状态幂等，仅在 pending 时更新 */
+    /** 订单支付成功落库：状态幂等，仅在 pending 时更新；赞助订单同时落到赞助名单 */
     private function markOrderPaid(array $order, string $tradeNo = ''): void
     {
         if ((string) $order['status'] !== 'pending') {
             return;
         }
-        Db::name('payment_order')->where('id', $order['id'])->where('status', 'pending')->update([
+        $updated = Db::name('payment_order')->where('id', $order['id'])->where('status', 'pending')->update([
             'status' => 'paid',
             'trade_no' => mb_substr($tradeNo, 0, 64),
             'paid_time' => date('Y-m-d H:i:s'),
             'update_time' => date('Y-m-d H:i:s'),
         ]);
+        if ($updated > 0 && str_starts_with((string) ($order['resource_key'] ?? ''), 'sponsor:')) {
+            $this->fulfillSponsorOrder((string) ($order['order_no'] ?? ''));
+        }
+    }
+
+    /**
+     * 支付成功后把暂存的赞助信息写入赞助名单，并清理待支付记录。
+     * 网站地址写入已有的 message 列（与留言共用），避免依赖线上旧库不存在的 url 列。
+     */
+    private function fulfillSponsorOrder(string $orderNo): void
+    {
+        if ($orderNo === '') {
+            return;
+        }
+        $configs = $this->configs();
+        $pending = is_array($configs['sponsor_pending'] ?? null) ? $configs['sponsor_pending'] : [];
+        $info = is_array($pending[$orderNo] ?? null) ? $pending[$orderNo] : [];
+        if ($info === []) {
+            return;
+        }
+        $nickname = (string) ($info['nickname'] ?? '');
+        $website = (string) ($info['siteName'] ?? '');
+        $url = (string) ($info['url'] ?? '');
+        $recordId = $this->uuid();
+        Db::name('sponsor_record')->insert([
+            'id' => $recordId,
+            'name' => mb_substr($website !== '' ? $website : $nickname, 0, 64),
+            'avatar' => mb_substr((string) ($info['avatar'] ?? ''), 0, 255),
+            'amount' => (float) ($info['amount'] ?? 0),
+            'tier' => mb_substr((string) ($info['tierName'] ?? ''), 0, 64),
+            'time' => date('Y-m-d'),
+            'message' => mb_substr($nickname, 0, 500),
+            'create_time' => date('Y-m-d H:i:s'),
+        ]);
+        // 旧库没有 url 列：网址单独存入配置，按记录 id 关联，后台编辑 message 也不会丢失
+        if ($url !== '') {
+            $urls = is_array($configs['sponsor_urls'] ?? null) ? $configs['sponsor_urls'] : [];
+            $urls[$recordId] = $url;
+            if (count($urls) > 200) {
+                $urls = array_slice($urls, -200, null, true);
+            }
+            $this->setConfigValue('sponsor_urls', $urls);
+        }
+        unset($pending[$orderNo]);
+        $this->setConfigValue('sponsor_pending', $pending);
     }
 
     /** 微信支付回调：验签 → 解密 resource → 幂等落库；应答须符合微信 APIv3 格式 */
@@ -5299,6 +5425,19 @@ class Api extends BaseController
             return array_map(function ($row) {
                 $item = $this->camel($row);
                 $item['hot'] = !empty($item['isHot']);
+                return $item;
+            }, $this->rows($table));
+        }
+        if ($table === 'sponsor_record') {
+            // 线上旧库无 url 列：网址存放在 bs_config.sponsor_urls，读取时按 id 合并给前台展示外链
+            $urls = $this->configs()['sponsor_urls'] ?? [];
+            $urls = is_array($urls) ? $urls : [];
+            return array_map(function ($row) use ($urls) {
+                $item = $this->camel($row);
+                $id = (string) ($item['id'] ?? '');
+                if (isset($urls[$id])) {
+                    $item['url'] = (string) $urls[$id];
+                }
                 return $item;
             }, $this->rows($table));
         }
