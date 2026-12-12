@@ -73,6 +73,9 @@ Route::group(function () {
     Route::post('api/admin/baidu/sitemap/generate', 'api/generateBaiduSitemap');
     Route::post('api/admin/baidu/push', 'api/pushBaidu');
 
+    Route::put('api/admin/indexnow/key', 'api/saveIndexNowKey');
+    Route::post('api/admin/indexnow/push', 'api/pushIndexNow');
+
     Route::put('api/article/:id/seo', 'api/saveArticleSeo');
     Route::put('api/article/:id/top', 'api/setArticleTop');
     // 必须完整匹配：否则 /api/article/resource 会被这条前缀规则当成新建文章接口

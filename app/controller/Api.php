@@ -15,6 +15,7 @@ class Api extends BaseController
     private const JWT_TTL = 604800;
     private const SECRET_DOMAIN_AI = 'bitspark:ai:api-key:v1';
     private const SECRET_DOMAIN_BAIDU = 'bitspark:baidu:token:v1';
+    private const SECRET_DOMAIN_INDEXNOW = 'bitspark:indexnow:key:v1';
     private const SECRET_DOMAIN_AMAP = 'bitspark:amap:key:v1';
     private const SECRET_DOMAIN_PAYMENT = 'bitspark:payment:secret:v1';
     /** Sitemap 默认收录的静态页面（首页始终单独收录） */
@@ -486,6 +487,8 @@ class Api extends BaseController
                     'baiduSettings' => $this->baiduSettingsView($configs),
                     'baiduArticles' => $this->baiduArticles($configs),
                 ];
+            case 'indexnow':
+                return ['indexnowSettings' => $this->indexnowSettingsView($configs)];
             case 'slides':
                 return ['swiper' => $configs['swiper'] ?? []];
             case 'resume':
@@ -1058,6 +1061,163 @@ class Api extends BaseController
             'updatedAt' => $cipher !== '' ? date('Y-m-d H:i:s') : '',
         ]);
         return $this->ok(['baiduSettings' => $this->baiduSettingsView($this->configs())]);
+    }
+
+    /** 保存 IndexNow 密钥：加密写入 bs_config.indexnow，并生成站点根目录验证文件 {key}.txt */
+    public function saveIndexNowKey()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $configs = $this->configs();
+        $stored = is_array($configs['indexnow'] ?? null) ? $configs['indexnow'] : [];
+        $oldFile = (string) ($stored['keyFile'] ?? '');
+        $key = '';
+        if (($payload['clearKey'] ?? false) !== true && trim((string) ($payload['key'] ?? '')) !== '') {
+            $key = trim((string) $payload['key']);
+            if (preg_match('/^[A-Za-z0-9-]{8,128}$/', $key) !== 1) {
+                return $this->fail('密钥格式错误：仅允许 8~128 位字母、数字与连字符');
+            }
+        }
+
+        $dir = root_path() . 'public';
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return $this->fail('public 目录不存在且无法创建', 500);
+        }
+        if (!is_writable($dir)) {
+            return $this->fail('public 目录不可写，无法写入 IndexNow 验证文件', 500);
+        }
+
+        $keyFile = $key !== '' ? $key . '.txt' : '';
+        // 先写新文件、再删旧文件：换密钥过程中验证文件始终可用
+        if ($keyFile !== '') {
+            $newPath = $dir . DIRECTORY_SEPARATOR . $keyFile;
+            if (file_exists($newPath) && !is_writable($newPath)) {
+                return $this->fail($keyFile . ' 不可写，请检查文件权限', 500);
+            }
+            if (file_put_contents($newPath, $key, LOCK_EX) === false) {
+                return $this->fail('IndexNow 验证文件写入失败', 500);
+            }
+        }
+        if ($oldFile !== '' && $oldFile !== $keyFile) {
+            $oldPath = $dir . DIRECTORY_SEPARATOR . basename($oldFile);
+            if (is_file($oldPath)) {
+                @unlink($oldPath);
+            }
+        }
+
+        $cipher = '';
+        if ($key !== '') {
+            try {
+                $cipher = $this->encryptSecret($key, self::SECRET_DOMAIN_INDEXNOW);
+            } catch (\Throwable $e) {
+                return $this->fail($e->getMessage(), 500);
+            }
+        }
+        $this->setConfigValue('indexnow', [
+            'key' => $cipher,
+            'keyFile' => $keyFile,
+            'updatedAt' => $cipher !== '' ? date('Y-m-d H:i:s') : '',
+        ]);
+        return $this->ok(['indexnowSettings' => $this->indexnowSettingsView($this->configs())]);
+    }
+
+    /** IndexNow 手动推送：服务端持密钥向全球端点提交 URL，成功即被所有参与引擎共享 */
+    public function pushIndexNow()
+    {
+        if ($error = $this->authError()) {
+            return $error;
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload) || !isset($payload['urls']) || !is_array($payload['urls'])) {
+            return $this->fail('请求数据格式错误');
+        }
+
+        $urls = [];
+        foreach ($payload['urls'] as $url) {
+            $url = trim((string) $url);
+            if ($url === '' || in_array($url, $urls, true)) {
+                continue;
+            }
+            if (filter_var($url, FILTER_VALIDATE_URL) === false
+                || !in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+                return $this->fail('存在非法链接：' . mb_substr($url, 0, 120));
+            }
+            $urls[] = $url;
+        }
+        if ($urls === []) {
+            return $this->fail('请填写要推送的链接');
+        }
+        if (count($urls) > 10000) {
+            return $this->fail('单次最多推送 10000 条链接');
+        }
+
+        $configs = $this->configs();
+        $settings = $this->indexnowSettingsView($configs);
+        if (!$settings['configured']) {
+            return $this->fail('请先保存 IndexNow 密钥', 503);
+        }
+        if ($settings['siteUrl'] === '') {
+            return $this->fail('请先在系统设置中填写站点地址', 503);
+        }
+        $host = strtolower((string) parse_url($settings['siteUrl'], PHP_URL_HOST));
+        if ($host === '') {
+            return $this->fail('系统设置中的站点地址无法解析出域名', 503);
+        }
+        // IndexNow 只接受与密钥所在主机同域的链接，提前拦截避免整批被拒
+        foreach ($urls as $url) {
+            if (strtolower((string) parse_url($url, PHP_URL_HOST)) !== $host) {
+                return $this->fail('链接必须与站点同域：' . mb_substr($url, 0, 120), 422);
+            }
+        }
+
+        $key = $this->decryptSecret((string) ($configs['indexnow']['key'] ?? ''), self::SECRET_DOMAIN_INDEXNOW);
+        $body = json_encode([
+            'host' => $host,
+            'key' => $key,
+            'urlList' => $urls,
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if ($body === false) {
+            return $this->fail('推送请求编码失败', 500);
+        }
+
+        [$status, $raw, $error] = $this->httpPostJson($settings['endpoint'], $body);
+        if ($error !== '') {
+            return $this->fail($error, 502);
+        }
+        // 200=已处理；202=首次提交，已收到待验证密钥
+        if ($status !== 200 && $status !== 202) {
+            $decoded = json_decode($raw, true);
+            $message = is_array($decoded) ? trim((string) ($decoded['message'] ?? '')) : '';
+            if ($message === '' && is_array($decoded) && is_array($decoded['error'] ?? null)) {
+                $message = trim((string) ($decoded['error']['message'] ?? ''));
+            }
+            return $this->fail(
+                'IndexNow 推送失败（HTTP ' . $status . '）' . ($message !== '' ? '：' . mb_substr($message, 0, 160) : ''),
+                502
+            );
+        }
+
+        $results = [];
+        foreach ($urls as $url) {
+            $results[] = [
+                'url' => $url,
+                'status' => 'success',
+                'message' => $status === 202 ? '已接收，等待密钥验证' : '推送成功',
+            ];
+        }
+        return $this->ok([
+            'total' => count($urls),
+            'success' => count($urls),
+            'failed' => 0,
+            'status' => $status,
+            'results' => $results,
+        ]);
     }
 
     /** 保存高德 Web 服务 Key：加密写入 bs_config.amap，明文不回传 */
@@ -1845,6 +2005,22 @@ class Api extends BaseController
         ];
     }
 
+    /** IndexNow 配置视图：密钥不回传明文，只给验证文件公钥地址 */
+    private function indexnowSettingsView(array $configs): array
+    {
+        $indexnow = is_array($configs['indexnow'] ?? null) ? $configs['indexnow'] : [];
+        $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
+        $siteUrl = rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/');
+        $keyFile = (string) ($indexnow['keyFile'] ?? '');
+        return [
+            'configured' => $this->decryptSecret(trim((string) ($indexnow['key'] ?? '')), self::SECRET_DOMAIN_INDEXNOW) !== '',
+            'siteUrl' => $siteUrl,
+            'keyFileUrl' => ($keyFile !== '' && $siteUrl !== '') ? $siteUrl . '/' . $keyFile : '',
+            'endpoint' => 'https://api.indexnow.org/indexnow',
+            'updatedAt' => (string) ($indexnow['updatedAt'] ?? ''),
+        ];
+    }
+
     /**
      * 高德配置：Web 服务密钥只回传是否已配置（服务端 IP 定位用，不回明文）。
      * JSAPI Key / 安全密钥必须明文交给浏览器加载地图，按管理端要求回显。
@@ -2146,6 +2322,52 @@ class Api extends BaseController
         }
         Cache::set($cacheKey, $geo, 2592000);
         return $geo;
+    }
+
+    /** 通用 HTTP POST JSON，返回 [状态码, 响应体, 错误] */
+    private function httpPostJson(string $url, string $body): array
+    {
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json; charset=utf-8'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => 12,
+            ]);
+            $raw = curl_exec($ch);
+            $error = curl_error($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($raw === false) {
+                return [$status, '', $error !== '' ? mb_substr($error, 0, 160) : '无法连接 IndexNow 服务'];
+            }
+            return [$status, (string) $raw, ''];
+        }
+
+        $context = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/json; charset=utf-8\r\n",
+                'content' => $body,
+                'timeout' => 12,
+                'ignore_errors' => true,
+            ],
+        ]);
+        $raw = @file_get_contents($url, false, $context);
+        $status = 0;
+        if (isset($http_response_header) && is_array($http_response_header)) {
+            $first = (string) ($http_response_header[0] ?? '');
+            if (preg_match('/\s(\d{3})\s/', $first, $matches) === 1) {
+                $status = (int) $matches[1];
+            }
+        }
+        if ($raw === false) {
+            return [$status, '', '无法连接 IndexNow 服务'];
+        }
+        return [$status, (string) $raw, ''];
     }
 
     /** 百度推送接口只接收纯文本 URL，每行一条 */
