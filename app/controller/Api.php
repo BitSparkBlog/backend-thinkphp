@@ -2723,6 +2723,61 @@ class Api extends BaseController
         return $this->ok(['id' => $id, 'status' => $status]);
     }
 
+    /**
+     * 访客登记赞助：必须已登记访客身份，姓名/头像从访客档案取；
+     * 网站名称与地址由访客填写，金额与档位取自所选档位，提交后直接进入赞助名单。
+     */
+    public function submitSponsor()
+    {
+        $visitor = $this->visitorFromToken();
+        if ($visitor === []) {
+            return $this->fail('请先登记访客身份', 403);
+        }
+        $payload = json_decode((string) $this->request->getContent(), true);
+        if (!is_array($payload)) {
+            return $this->fail('请求数据格式错误');
+        }
+        $siteName = trim((string) ($payload['siteName'] ?? ''));
+        $url = trim((string) ($payload['url'] ?? ''));
+        if ($siteName === '' || $url === '') {
+            return $this->fail('网站名称与网站地址不能为空');
+        }
+        if (!filter_var($url, FILTER_VALIDATE_URL) || !preg_match('/^https?:\/\//i', $url)) {
+            return $this->fail('网站地址需以 http(s):// 开头');
+        }
+        if (mb_strlen($siteName) > 64 || mb_strlen($url) > 255) {
+            return $this->fail('网站名称或地址超出长度限制');
+        }
+        if ($error = $this->visitorGuard('sponsor')) {
+            return $error;
+        }
+
+        $tier = $this->sponsorTier((string) ($payload['tierId'] ?? ''));
+        $id = $this->uuid();
+        Db::name('sponsor_record')->insert([
+            'id' => $id,
+            'name' => mb_substr($siteName, 0, 64),
+            'url' => $url,
+            'avatar' => $this->visitorAvatar(''),
+            'amount' => $tier['amount'] ?? 0,
+            'tier' => mb_substr((string) ($tier['name'] ?? ''), 0, 64),
+            'time' => date('Y-m-d'),
+            'message' => mb_substr((string) ($visitor['nickname'] ?? ''), 0, 500),
+            'create_time' => date('Y-m-d H:i:s'),
+        ]);
+        return $this->ok(['id' => $id]);
+    }
+
+    /** 按 ID 取赞助档位；未找到返回空数组，金额由服务端档位数据决定，不接受前端传值 */
+    private function sponsorTier(string $id): array
+    {
+        if ($id === '') {
+            return [];
+        }
+        $row = Db::name('sponsor_tier')->where('id', $id)->whereNull('delete_time')->find();
+        return $row ? (is_array($row) ? $row : $row->toArray()) : [];
+    }
+
     /** 保存网站设置：站点信息 / SEO / 页脚信息 / ICP 与公安备案号，统一写入 web_config */
     public function saveSite()
     {
@@ -3094,7 +3149,7 @@ class Api extends BaseController
             'milestone' => ['title' => 'title', 'tag' => 'tag', 'date' => 'date', 'description' => 'description', 'icon' => 'icon', 'color' => 'color', 'sort' => 'sort', 'images' => 'images'],
             'record' => ['content' => 'content', 'mood' => 'mood', 'location' => 'location', 'likeCount' => 'like_count', 'createTime' => 'create_time', 'images' => 'images'],
             'sponsor_tier' => ['name' => 'name', 'price' => 'price', 'amount' => 'amount', 'color' => 'color', 'icon' => 'icon', 'desc' => 'desc', 'rights' => 'rights', 'hot' => 'is_hot', 'sort' => 'sort'],
-            'sponsor_record' => ['name' => 'name', 'tier' => 'tier', 'amount' => 'amount', 'time' => 'time', 'message' => 'message'],
+            'sponsor_record' => ['name' => 'name', 'tier' => 'tier', 'amount' => 'amount', 'url' => 'url', 'time' => 'time', 'message' => 'message'],
             'brand_partner' => ['name' => 'name', 'logo' => 'logo', 'url' => 'url', 'sort' => 'sort'],
         ];
     }

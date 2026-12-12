@@ -56,6 +56,7 @@ Route::group(function () {
     Route::post('api/comment', 'api/submitComment');
     Route::post('api/wall', 'api/submitWall');
     Route::post('api/link', 'api/submitLink');
+    Route::post('api/sponsor', 'api/submitSponsor');
 });
 
 /* ---------------- 后台接口：统一 JWT 鉴权 ---------------- */
