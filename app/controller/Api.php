@@ -2741,8 +2741,8 @@ class Api extends BaseController
 
     /**
      * 访客赞助下单：确认赞助信息后先创建支付订单，支付成功后由回调落赞助名单。
-     * 网站名称/地址暂存到 bs_config.sponsor_pending[orderNo]，等支付成功再写出，
-     * 避免为赞助记录新增 url 列（线上旧库无该列）。姓名/头像从访客档案取，金额由档位决定。
+     * 网站名称/地址暂存到 bs_config.sponsor_pending[orderNo]，等支付成功再写入赞助记录。
+     * 姓名/头像从访客档案取，金额由档位决定。
      */
     public function createSponsorOrder()
     {
@@ -3214,7 +3214,7 @@ class Api extends BaseController
             'milestone' => ['title' => 'title', 'tag' => 'tag', 'date' => 'date', 'description' => 'description', 'icon' => 'icon', 'color' => 'color', 'sort' => 'sort', 'images' => 'images'],
             'record' => ['content' => 'content', 'mood' => 'mood', 'location' => 'location', 'likeCount' => 'like_count', 'createTime' => 'create_time', 'images' => 'images'],
             'sponsor_tier' => ['name' => 'name', 'price' => 'price', 'amount' => 'amount', 'color' => 'color', 'icon' => 'icon', 'desc' => 'desc', 'rights' => 'rights', 'hot' => 'is_hot', 'sort' => 'sort'],
-            'sponsor_record' => ['name' => 'name', 'tier' => 'tier', 'amount' => 'amount', 'time' => 'time', 'message' => 'message'],
+            'sponsor_record' => ['name' => 'name', 'tier' => 'tier', 'amount' => 'amount', 'url' => 'url', 'time' => 'time', 'message' => 'message'],
             'brand_partner' => ['name' => 'name', 'logo' => 'logo', 'url' => 'url', 'sort' => 'sort'],
         ];
     }
@@ -4022,7 +4022,7 @@ class Api extends BaseController
 
     /**
      * 支付成功后把暂存的赞助信息写入赞助名单，并清理待支付记录。
-     * 网站地址写入已有的 message 列（与留言共用），避免依赖线上旧库不存在的 url 列。
+     * 网站名称/地址分别写入 name / url 列。
      */
     private function fulfillSponsorOrder(string $orderNo): void
     {
@@ -4038,26 +4038,17 @@ class Api extends BaseController
         $nickname = (string) ($info['nickname'] ?? '');
         $website = (string) ($info['siteName'] ?? '');
         $url = (string) ($info['url'] ?? '');
-        $recordId = $this->uuid();
         Db::name('sponsor_record')->insert([
-            'id' => $recordId,
+            'id' => $this->uuid(),
             'name' => mb_substr($website !== '' ? $website : $nickname, 0, 64),
             'avatar' => mb_substr((string) ($info['avatar'] ?? ''), 0, 255),
             'amount' => (float) ($info['amount'] ?? 0),
             'tier' => mb_substr((string) ($info['tierName'] ?? ''), 0, 64),
+            'url' => $url,
             'time' => date('Y-m-d'),
             'message' => mb_substr($nickname, 0, 500),
             'create_time' => date('Y-m-d H:i:s'),
         ]);
-        // 旧库没有 url 列：网址单独存入配置，按记录 id 关联，后台编辑 message 也不会丢失
-        if ($url !== '') {
-            $urls = is_array($configs['sponsor_urls'] ?? null) ? $configs['sponsor_urls'] : [];
-            $urls[$recordId] = $url;
-            if (count($urls) > 200) {
-                $urls = array_slice($urls, -200, null, true);
-            }
-            $this->setConfigValue('sponsor_urls', $urls);
-        }
         unset($pending[$orderNo]);
         $this->setConfigValue('sponsor_pending', $pending);
     }
@@ -5429,14 +5420,16 @@ class Api extends BaseController
             }, $this->rows($table));
         }
         if ($table === 'sponsor_record') {
-            // 线上旧库无 url 列：网址存放在 bs_config.sponsor_urls，读取时按 id 合并给前台展示外链
+            // url 已改为真实列；历史记录网址仍存在 bs_config.sponsor_urls，url 为空时按 id 兼容回填
             $urls = $this->configs()['sponsor_urls'] ?? [];
             $urls = is_array($urls) ? $urls : [];
             return array_map(function ($row) use ($urls) {
                 $item = $this->camel($row);
-                $id = (string) ($item['id'] ?? '');
-                if (isset($urls[$id])) {
-                    $item['url'] = (string) $urls[$id];
+                if (empty($item['url'])) {
+                    $id = (string) ($item['id'] ?? '');
+                    if (isset($urls[$id])) {
+                        $item['url'] = (string) $urls[$id];
+                    }
                 }
                 return $item;
             }, $this->rows($table));
