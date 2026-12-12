@@ -488,7 +488,10 @@ class Api extends BaseController
                     'baiduArticles' => $this->baiduArticles($configs),
                 ];
             case 'indexnow':
-                return ['indexnowSettings' => $this->indexnowSettingsView($configs)];
+                return [
+                    'indexnowSettings' => $this->indexnowSettingsView($configs),
+                    'indexnowArticles' => $this->pushArticles($configs, 'indexnow_push'),
+                ];
             case 'slides':
                 return ['swiper' => $configs['swiper'] ?? []];
             case 'resume':
@@ -1203,14 +1206,18 @@ class Api extends BaseController
             );
         }
 
+        $pushRecords = is_array($configs['indexnow_push'] ?? null) ? $configs['indexnow_push'] : [];
+        $pushedAt = date('Y-m-d H:i:s');
         $results = [];
         foreach ($urls as $url) {
+            $pushRecords[$url] = ['time' => $pushedAt];
             $results[] = [
                 'url' => $url,
                 'status' => 'success',
                 'message' => $status === 202 ? '已接收，等待密钥验证' : '推送成功',
             ];
         }
+        $this->setConfigValue('indexnow_push', $pushRecords);
         return $this->ok([
             'total' => count($urls),
             'success' => count($urls),
@@ -2143,23 +2150,34 @@ class Api extends BaseController
         ];
     }
 
-    /** 百度推送清单：站点地址来自系统设置，已推送状态来自 bs_config.baidu_push */
+    /** 百度推送清单：已推送状态来自 bs_config.baidu_push */
     private function baiduArticles(array $configs): array
+    {
+        return $this->pushArticles($configs, 'baidu_push', true);
+    }
+
+    /**
+     * 推送清单：站点地址来自系统设置。
+     * 百度按文章 ID 记状态，IndexNow 按实际推送链接记状态（允许推送非文章链接）。
+     */
+    private function pushArticles(array $configs, string $pushKey, bool $byId = false): array
     {
         $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
         $siteUrl = rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/');
-        $pushed = is_array($configs['baidu_push'] ?? null) ? $configs['baidu_push'] : [];
+        $pushed = is_array($configs[$pushKey] ?? null) ? $configs[$pushKey] : [];
         $list = [];
         foreach ($this->articleRows() as $article) {
             $id = (string) $article['id'];
-            $record = is_array($pushed[$id] ?? null) ? $pushed[$id] : [];
+            $url = $siteUrl !== '' ? $siteUrl . '/article/' . rawurlencode($id) : '';
+            $recordKey = $byId ? $id : $url;
+            $record = is_array($pushed[$recordKey] ?? null) ? $pushed[$recordKey] : [];
             $list[] = [
                 'id' => $id,
                 'title' => (string) $article['title'],
-                'url' => $siteUrl !== '' ? $siteUrl . '/article/' . rawurlencode($id) : '',
+                'url' => $url,
                 'date' => substr((string) ($article['createTime'] ?? ''), 0, 10),
                 'status' => (string) ($article['status'] ?? ''),
-                'pushed' => isset($pushed[$id]),
+                'pushed' => $recordKey !== '' && isset($pushed[$recordKey]),
                 'pushedAt' => (string) ($record['time'] ?? ''),
             ];
         }
