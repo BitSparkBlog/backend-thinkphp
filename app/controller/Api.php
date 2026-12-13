@@ -655,15 +655,9 @@ class Api extends BaseController
             'stream' => true,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        $baseUrl = $context['baseUrl'];
-        // DeepSeek 填到 /v1 时 Responses 端点在域名根（/responses）；
-        // 百炼等 OpenAI 兼容网关要求保留 /compatible-mode/v1（/compatible-mode/v1/responses）
-        if (substr($baseUrl, -3) === '/v1' && !str_contains($baseUrl, '/compatible-mode/')) {
-            $baseUrl = substr($baseUrl, 0, -3);
-        }
-
+        // 接口地址完全按用户填写使用，代码不做 /v1 等自动改写
         $this->streamProxy(
-            $baseUrl . '/responses',
+            $context['baseUrl'] . '/responses',
             (string) $body,
             $context['apiKey']
         );
@@ -703,7 +697,7 @@ class Api extends BaseController
         }
         $baseUrl = $ai['baseUrl'] !== ''
             ? $ai['baseUrl']
-            : rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
+            : rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com')), '/');
         $model = $ai['model'] !== '' ? $ai['model'] : trim((string) env('AI_MODEL', 'deepseek-chat'));
 
         // 统一输出约束：只返回可直接落库的 Markdown 原文，开头不写引言、结尾不写结语
@@ -992,7 +986,7 @@ class Api extends BaseController
             }
         }
         if ($baseUrl === '') {
-            $baseUrl = rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com/v1')), '/');
+            $baseUrl = rtrim(trim((string) env('AI_BASE_URL', 'https://api.deepseek.com')), '/');
         }
         $model = trim((string) ($payload['model'] ?? ''));
         if ($model === '') {
