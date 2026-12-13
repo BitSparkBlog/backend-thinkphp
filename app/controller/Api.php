@@ -656,8 +656,9 @@ class Api extends BaseController
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         $baseUrl = $context['baseUrl'];
-        // 后台若按旧规填到 /v1，Responses 端点只需一层 /responses
-        if (substr($baseUrl, -3) === '/v1') {
+        // DeepSeek 填到 /v1 时 Responses 端点在域名根（/responses）；
+        // 百炼等 OpenAI 兼容网关要求保留 /compatible-mode/v1（/compatible-mode/v1/responses）
+        if (substr($baseUrl, -3) === '/v1' && !str_contains($baseUrl, '/compatible-mode/')) {
             $baseUrl = substr($baseUrl, 0, -3);
         }
 
