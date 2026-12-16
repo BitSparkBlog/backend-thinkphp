@@ -607,6 +607,43 @@ CREATE TABLE `bs_traffic_stat`  (
 -- ----------------------------
 
 -- ----------------------------
+-- Table structure for bs_traffic_daily
+-- ----------------------------
+DROP TABLE IF EXISTS `bs_traffic_daily`;
+CREATE TABLE `bs_traffic_daily`  (
+  `id` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'UUID',
+  `stat_date` char(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '统计日期 YYYY-MM-DD',
+  `views` int(10) UNSIGNED NOT NULL DEFAULT 0 COMMENT '浏览量',
+  `visits` int(10) UNSIGNED NOT NULL DEFAULT 0 COMMENT '访客数（当日去重）',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `delete_time` datetime NULL DEFAULT NULL,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_stat_date`(`stat_date`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '站点每日访问统计' ROW_FORMAT = DYNAMIC;
+
+-- ----------------------------
+-- Records of bs_traffic_daily
+-- ----------------------------
+
+-- ----------------------------
+-- Table structure for bs_traffic_daily_visit
+-- ----------------------------
+DROP TABLE IF EXISTS `bs_traffic_daily_visit`;
+CREATE TABLE `bs_traffic_daily_visit`  (
+  `id` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'UUID',
+  `stat_date` char(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '统计日期 YYYY-MM-DD',
+  `ip_hash` char(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '访客 IP 哈希',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_date_ip`(`stat_date`, `ip_hash`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT = '站点每日访客去重明细' ROW_FORMAT = DYNAMIC;
+
+-- ----------------------------
+-- Records of bs_traffic_daily_visit
+-- ----------------------------
+
+-- ----------------------------
 -- Table structure for bs_visitor
 -- ----------------------------
 DROP TABLE IF EXISTS `bs_visitor`;

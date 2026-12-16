@@ -177,6 +177,108 @@ class Api extends BaseController
         return $data === null ? $this->fail('未知的数据版块', 404) : $this->ok(['admin' => $data]);
     }
 
+    /** 后台文章列表分页：筛选与页码都在数据库层完成，避免一次拉全量文章 */
+    public function adminArticlePage()
+    {
+        $params = request()->param();
+        $page = max(1, min(100000, (int) ($params['page'] ?? 1)));
+        $pageSize = max(1, min(100, (int) ($params['pageSize'] ?? 10)));
+        $query = $this->articleQuery($params);
+        if (trim((string) ($params['status'] ?? '')) !== '') {
+            $query->where('status', (string) $params['status']);
+        }
+        $total = (clone $query)->count();
+        $totalPages = $total > 0 ? (int) ceil($total / $pageSize) : 0;
+        if ($page > $totalPages && $totalPages > 0) {
+            $page = $totalPages;
+        }
+        $rows = (clone $query)
+            ->order('is_top desc, create_time desc')
+            ->page($page, $pageSize)
+            ->select()
+            ->toArray();
+        $cateMap = array_column($this->rows('cate'), null, 'id');
+        $tagMap = array_column($this->rows('tag'), null, 'id');
+        $list = array_map(
+            fn(array $article) => $this->adminArticle($article),
+            $this->decorateArticles($rows, $cateMap, $tagMap)
+        );
+        return $this->ok([
+            'list' => $list,
+            'pagination' => [
+                'page' => $page,
+                'pageSize' => $pageSize,
+                'total' => (int) $total,
+                'totalPages' => $totalPages,
+            ],
+        ]);
+    }
+
+    /** 后台推送清单分页：百度按 id、IndexNow 按链接记状态，先换成 id 集合再做数据库筛选 */
+    public function adminPushPage()
+    {
+        $params = request()->param();
+        $channel = (string) ($params['channel'] ?? 'baidu');
+        $byId = $channel !== 'indexnow';
+        $pushKey = $byId ? 'baidu_push' : 'indexnow_push';
+        $configs = $this->configs();
+        $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
+        $siteUrl = rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/');
+        $pushed = is_array($configs[$pushKey] ?? null) ? $configs[$pushKey] : [];
+
+        // 推送记录 key 统一换算成文章 id：百度按 id，IndexNow 按链接且允许非文章链接
+        $pushedIds = [];
+        foreach (array_keys($pushed) as $key) {
+            $key = (string) $key;
+            if ($byId) {
+                $pushedIds[] = $key;
+            } elseif (preg_match('#/article/(.+)$#', $key, $match)) {
+                $pushedIds[] = rawurldecode($match[1]);
+            }
+        }
+        $pushedIds = array_values(array_unique(array_filter($pushedIds)));
+        $pushedTotal = $pushedIds
+            ? (int) Db::name('article')->whereNull('delete_time')->whereIn('id', $pushedIds)->count()
+            : 0;
+
+        $page = max(1, min(100000, (int) ($params['page'] ?? 1)));
+        $pageSize = max(1, min(100, (int) ($params['pageSize'] ?? 10)));
+        $query = $this->articleQuery($params);
+        $filter = (string) ($params['pushed'] ?? 'all');
+        if ($filter === 'pushed') {
+            $query->whereIn('id', $pushedIds ?: ['__none__']);
+        } elseif ($filter === 'pending') {
+            $query->whereNotIn('id', $pushedIds ?: ['__none__']);
+        }
+        $total = (clone $query)->count();
+        $totalPages = $total > 0 ? (int) ceil($total / $pageSize) : 0;
+        if ($page > $totalPages && $totalPages > 0) {
+            $page = $totalPages;
+        }
+        $rows = (clone $query)
+            ->order('is_top desc, create_time desc')
+            ->page($page, $pageSize)
+            ->select()
+            ->toArray();
+        $cateMap = array_column($this->rows('cate'), null, 'id');
+        $tagMap = array_column($this->rows('tag'), null, 'id');
+        $decorated = $this->decorateArticles($rows, $cateMap, $tagMap);
+        $list = array_map(
+            fn(array $article) => $this->pushArticleItem($article, $siteUrl, $pushed, $byId),
+            $decorated
+        );
+        return $this->ok([
+            'list' => $list,
+            'pushedTotal' => $pushedTotal,
+            'pagination' => [
+                'page' => $page,
+                'pageSize' => $pageSize,
+                'total' => (int) $total,
+                'totalPages' => $totalPages,
+            ],
+        ]);
+    }
+
     /** 后台账号列表：脱敏输出，绝不返回密码哈希 */
     public function accounts()
     {
@@ -323,6 +425,11 @@ class Api extends BaseController
         switch ($section) {
             // 细粒度前台数据：每个 section 只返回单个数据域，由页面/组件按需请求
             case 'webConfig':
+                // 前台首屏必调此分节：在此记录当日访问；管理端请求不计数
+                $auth = (string) $this->request->header('Authorization', '');
+                if (!str_starts_with($auth, 'Bearer ') || $this->verifyToken(substr($auth, 7)) === null) {
+                    $this->recordDailyTraffic();
+                }
                 return ['webConfig' => $this->profileData($configs)['webConfig']];
             case 'profile':
                 return ['profile' => $this->profileData($configs)['profile']];
@@ -457,6 +564,7 @@ class Api extends BaseController
                 return [
                     'adminStats' => $this->adminStats(),
                     'trafficTrend' => $this->trafficTrend(),
+                    'trafficDaily' => $this->trafficDaily(),
                     'categoryDistribution' => $this->categoryDistribution(),
                     'adminActivities' => $this->adminActivities(),
                 ];
@@ -486,15 +594,9 @@ class Api extends BaseController
                     'paymentSettings' => $this->paymentSettingsView($configs),
                 ];
             case 'baidu':
-                return [
-                    'baiduSettings' => $this->baiduSettingsView($configs),
-                    'baiduArticles' => $this->baiduArticles($configs),
-                ];
+                return ['baiduSettings' => $this->baiduSettingsView($configs)];
             case 'indexnow':
-                return [
-                    'indexnowSettings' => $this->indexnowSettingsView($configs),
-                    'indexnowArticles' => $this->pushArticles($configs, 'indexnow_push'),
-                ];
+                return ['indexnowSettings' => $this->indexnowSettingsView($configs)];
             case 'slides':
                 return ['swiper' => $configs['swiper'] ?? []];
             case 'resume':
@@ -2241,23 +2343,28 @@ class Api extends BaseController
         $webConfig = is_array($configs['web_config'] ?? null) ? $configs['web_config'] : [];
         $siteUrl = rtrim(trim((string) ($webConfig['siteUrl'] ?? '')), '/');
         $pushed = is_array($configs[$pushKey] ?? null) ? $configs[$pushKey] : [];
-        $list = [];
-        foreach ($this->articleRows() as $article) {
-            $id = (string) $article['id'];
-            $url = $siteUrl !== '' ? $siteUrl . '/article/' . rawurlencode($id) : '';
-            $recordKey = $byId ? $id : $url;
-            $record = is_array($pushed[$recordKey] ?? null) ? $pushed[$recordKey] : [];
-            $list[] = [
-                'id' => $id,
-                'title' => (string) $article['title'],
-                'url' => $url,
-                'date' => substr((string) ($article['createTime'] ?? ''), 0, 10),
-                'status' => (string) ($article['status'] ?? ''),
-                'pushed' => $recordKey !== '' && isset($pushed[$recordKey]),
-                'pushedAt' => (string) ($record['time'] ?? ''),
-            ];
-        }
-        return $list;
+        return array_map(
+            fn(array $article) => $this->pushArticleItem($article, $siteUrl, $pushed, $byId),
+            $this->articleRows()
+        );
+    }
+
+    /** 装饰后的文章行 → 推送清单单项，全量与分页共用 */
+    private function pushArticleItem(array $article, string $siteUrl, array $pushed, bool $byId): array
+    {
+        $id = (string) $article['id'];
+        $url = $siteUrl !== '' ? $siteUrl . '/article/' . rawurlencode($id) : '';
+        $recordKey = $byId ? $id : $url;
+        $record = is_array($pushed[$recordKey] ?? null) ? $pushed[$recordKey] : [];
+        return [
+            'id' => $id,
+            'title' => (string) ($article['title'] ?? ''),
+            'url' => $url,
+            'date' => substr((string) ($article['createTime'] ?? ''), 0, 10),
+            'status' => (string) ($article['status'] ?? ''),
+            'pushed' => $recordKey !== '' && isset($pushed[$recordKey]),
+            'pushedAt' => (string) ($record['time'] ?? ''),
+        ];
     }
 
     /** 加密密钥从服务端 JWT_SECRET 派生（域分离），不落库、不下发 */
@@ -5573,6 +5680,81 @@ class Api extends BaseController
             ['key' => 'views', 'label' => '累计浏览', 'value' => array_sum(array_column($articles, 'readCount')), 'delta' => '', 'unit' => '', 'icon' => 'ri-eye-line'],
             ['key' => 'messages', 'label' => '留言总数', 'value' => count($this->rows('wall')), 'delta' => '', 'unit' => '条', 'icon' => 'ri-message-3-line'],
         ];
+    }
+
+    /**
+     * 记录当日访问：浏览量每次请求 +1，访客数按当日 IP 去重。
+     * 统计失败不影响业务接口；旧库未建表时同样静默跳过。
+     */
+    private function recordDailyTraffic(): void
+    {
+        try {
+            $date = date('Y-m-d');
+            $ipHash = md5($this->clientIp());
+            $now = date('Y-m-d H:i:s');
+
+            $daily = Db::name('traffic_daily')->where('stat_date', $date)->find();
+            if (!$daily) {
+                Db::name('traffic_daily')->insert([
+                    'id' => $this->uuid(),
+                    'stat_date' => $date,
+                    'views' => 0,
+                    'visits' => 0,
+                    'create_time' => $now,
+                ]);
+            }
+            Db::name('traffic_daily')->where('stat_date', $date)->inc('views')->update();
+
+            $seen = Db::name('traffic_daily_visit')
+                ->where('stat_date', $date)->where('ip_hash', $ipHash)->find();
+            if (!$seen) {
+                try {
+                    Db::name('traffic_daily_visit')->insert([
+                        'id' => $this->uuid(),
+                        'stat_date' => $date,
+                        'ip_hash' => $ipHash,
+                        'create_time' => $now,
+                    ]);
+                    Db::name('traffic_daily')->where('stat_date', $date)->inc('visits')->update();
+                } catch (\Throwable) {
+                    // 唯一索引冲突：并发下同一访客重复命中，不计重复访客
+                }
+            }
+        } catch (\Throwable) {
+            // 埋点失败不影响业务
+        }
+    }
+
+    /** 按日聚合：返回最近 days 天（含无数据的补零日），供趋势图按天展示 */
+    private function trafficDaily(int $days = 30): array
+    {
+        $days = max(1, min(366, $days));
+        $end = new \DateTimeImmutable('today');
+        $start = $end->modify('-' . ($days - 1) . ' days');
+        try {
+            $rows = Db::name('traffic_daily')
+                ->where('stat_date', '>=', $start->format('Y-m-d'))
+                ->where('stat_date', '<=', $end->format('Y-m-d'))
+                ->order('stat_date asc')
+                ->select()->toArray();
+        } catch (\Throwable) {
+            $rows = [];
+        }
+        $map = [];
+        foreach ($rows as $row) {
+            $map[(string) $row['stat_date']] = $row;
+        }
+        $result = [];
+        for ($i = 0; $i < $days; $i++) {
+            $date = $start->modify('+' . $i . ' days')->format('Y-m-d');
+            $row = $map[$date] ?? null;
+            $result[] = [
+                'date' => substr($date, 5),
+                'views' => (int) ($row['views'] ?? 0),
+                'visits' => (int) ($row['visits'] ?? 0),
+            ];
+        }
+        return $result;
     }
 
     private function trafficTrend(): array

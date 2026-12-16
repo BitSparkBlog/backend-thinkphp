@@ -110,6 +110,10 @@ Route::group(function () {
     Route::put('api/admin/account/:id', 'api/updateAccount');
     Route::delete('api/admin/account/:id', 'api/deleteAccount');
 
+    // 后台列表分页：文章管理、百度/IndexNow 推送清单；须放在通配 section 之前
+    Route::get('api/admin/article-page', 'api/adminArticlePage')->completeMatch();
+    Route::get('api/admin/push-page', 'api/adminPushPage')->completeMatch();
+
     // 后台数据按页面取数 + 当前登录账号
     Route::get('api/admin/:section', 'api/adminSection');
     Route::get('api/me', 'api/me');
