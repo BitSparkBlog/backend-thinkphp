@@ -645,21 +645,14 @@ class Api extends BaseController
             return $this->fail((string) $context['error'], (int) ($context['status'] ?? 400));
         }
 
-        // Responses API 请求体：system 提示走 instructions，用户内容走 input；
-        // reasoning.effort=none 关闭思考（DeepSeek Responses API 的关思考参数）
-        $body = json_encode([
-            'model' => $context['model'],
-            'instructions' => $context['system'],
-            'input' => $context['userText'],
-            'reasoning' => ['effort' => 'none'],
-            'stream' => true,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        [$endpoint, $body] = $this->buildAiRequest($context);
 
-        // 接口地址完全按用户填写使用，代码不做 /v1 等自动改写
+        // 接口地址完全按用户填写使用，代码不做 /v1 等自动改写，仅按协议拼接对应端点
         $this->streamProxy(
-            $context['baseUrl'] . '/responses',
+            $context['baseUrl'] . $endpoint,
             (string) $body,
-            $context['apiKey']
+            $context['apiKey'],
+            $context['protocol']
         );
     }
 
@@ -720,13 +713,65 @@ class Api extends BaseController
             $userText .= "\n{$label}：\n" . mb_substr($content, 0, $limit);
         }
 
+        $protocol = in_array((string) ($ai['protocol'] ?? ''), ['openai', 'openai-response', 'anthropic'], true)
+            ? (string) $ai['protocol']
+            : 'openai-response';
+
         return [
             'system' => $system,
             'userText' => $userText,
             'baseUrl' => rtrim($baseUrl, '/'),
             'model' => $model,
             'apiKey' => $apiKey,
+            'protocol' => $protocol,
+            'maxTokens' => $mode === 'meta' ? 2048 : (int) min(32000, max(4096, $wordCount * 1.5)),
         ];
+    }
+
+    /** 按协议构造上游端点与请求体；baseUrl 由调用方填到含版本号为止 */
+    private function buildAiRequest(array $context): array
+    {
+        $model = $context['model'];
+        $system = $context['system'];
+        $userText = $context['userText'];
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+
+        return match ($context['protocol']) {
+            // Anthropic Messages API：system 独立字段，max_tokens 必填
+            'anthropic' => [
+                '/messages',
+                json_encode([
+                    'model' => $model,
+                    'system' => $system,
+                    'messages' => [['role' => 'user', 'content' => $userText]],
+                    'max_tokens' => $context['maxTokens'],
+                    'stream' => true,
+                ], $flags),
+            ],
+            // OpenAI Chat Completions：system / user 走 messages 数组
+            'openai' => [
+                '/chat/completions',
+                json_encode([
+                    'model' => $model,
+                    'messages' => [
+                        ['role' => 'system', 'content' => $system],
+                        ['role' => 'user', 'content' => $userText],
+                    ],
+                    'stream' => true,
+                ], $flags),
+            ],
+            // OpenAI Responses API（默认）：system 走 instructions，关思考
+            default => [
+                '/responses',
+                json_encode([
+                    'model' => $model,
+                    'instructions' => $system,
+                    'input' => $userText,
+                    'reasoning' => ['effort' => 'none'],
+                    'stream' => true,
+                ], $flags),
+            ],
+        };
     }
 
     /**
@@ -734,7 +779,7 @@ class Api extends BaseController
      * 写回调里直接 echo + flush 并结束响应，绕过框架响应层，避免攒包；
      * 上游不可用时回退到一次性请求（仍按 SSE 事件输出）。
      */
-    private function streamProxy(string $url, string $body, string $apiKey)
+    private function streamProxy(string $url, string $body, string $apiKey, string $protocol = 'openai-response')
     {
         // 强制流式：无 cURL 无法逐块透传上游 SSE，不做一次性输出降级，直接报错
         if (!function_exists('curl_init')) {
@@ -751,15 +796,22 @@ class Api extends BaseController
         $clientGone = false;
         $lastBeat = microtime(true);
 
+        $headers = [
+            'Content-Type: application/json',
+            'Accept: text/event-stream',
+        ];
+        if ($protocol === 'anthropic') {
+            $headers[] = 'x-api-key: ' . $apiKey;
+            $headers[] = 'anthropic-version: 2023-06-01';
+        } else {
+            $headers[] = 'Authorization: Bearer ' . $apiKey;
+        }
+
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $body,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'Authorization: Bearer ' . $apiKey,
-                'Accept: text/event-stream',
-            ],
+            CURLOPT_HTTPHEADER => $headers,
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 180,
             // 等待上游首字期间定期发 SSE 注释心跳，避免 nginx fastcgi_read_timeout（默认 60s）误判为超时返回 502
@@ -822,14 +874,17 @@ class Api extends BaseController
                     if (!$emitted && (isset($decoded['choices'][0]['message']['content']) || isset($decoded['data']['content']))) {
                         $nonStream = true;
                     }
-                    // 兼容两种流式协议：
+                    // 兼容三种流式协议：
                     // - Chat Completions: choices[0].delta.content
                     // - Responses API: type=response.output_text.delta 时的 delta 字段
+                    // - Anthropic Messages: type=content_block_delta 时的 delta.text
                     $delta = '';
                     if (isset($decoded['choices'][0]['delta']['content'])) {
                         $delta = $decoded['choices'][0]['delta']['content'];
                     } elseif ($type === 'response.output_text.delta' && isset($decoded['delta'])) {
                         $delta = $decoded['delta'];
+                    } elseif ($type === 'content_block_delta' && isset($decoded['delta']['text'])) {
+                        $delta = $decoded['delta']['text'];
                     }
                     if (!is_string($delta) || $delta === '') {
                         continue;
@@ -995,6 +1050,10 @@ class Api extends BaseController
         if (mb_strlen($model) > 100) {
             return $this->fail('模型名称不能超过 100 字');
         }
+        $protocol = (string) ($payload['protocol'] ?? 'openai-response');
+        if (!in_array($protocol, ['openai', 'openai-response', 'anthropic'], true)) {
+            return $this->fail('不支持的接口协议');
+        }
 
         $configs = $this->configs();
         $stored = is_array($configs['ai'] ?? null) ? $configs['ai'] : [];
@@ -1014,6 +1073,7 @@ class Api extends BaseController
             'apiKey' => $cipher,
             'baseUrl' => $baseUrl,
             'model' => $model,
+            'protocol' => $protocol,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if (Db::name('config')->where('name', 'ai')->find()) {
             Db::name('config')->where('name', 'ai')->update(['value' => $value]);
@@ -1030,6 +1090,7 @@ class Api extends BaseController
             'apiKey' => $cipher,
             'baseUrl' => $baseUrl,
             'model' => $model,
+            'protocol' => $protocol,
         ]])]);
     }
 
@@ -1981,6 +2042,9 @@ class Api extends BaseController
             'configured' => $this->decryptSecret(trim((string) ($ai['apiKey'] ?? '')), self::SECRET_DOMAIN_AI) !== '',
             'baseUrl' => (string) ($ai['baseUrl'] ?? ''),
             'model' => (string) ($ai['model'] ?? ''),
+            'protocol' => in_array((string) ($ai['protocol'] ?? ''), ['openai', 'openai-response', 'anthropic'], true)
+                ? (string) $ai['protocol']
+                : 'openai-response',
         ];
     }
 
@@ -1993,6 +2057,7 @@ class Api extends BaseController
             'apiKey' => $this->decryptSecret((string) ($ai['apiKey'] ?? ''), self::SECRET_DOMAIN_AI),
             'baseUrl' => trim((string) ($ai['baseUrl'] ?? '')),
             'model' => trim((string) ($ai['model'] ?? '')),
+            'protocol' => trim((string) ($ai['protocol'] ?? '')),
         ];
     }
 
