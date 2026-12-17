@@ -1655,11 +1655,21 @@ class Api extends BaseController
                 ];
             }
         }
-        foreach ($this->articleRows() as $article) {
+        // sitemap 文章：置顶优先，其余按发布时间正序（从旧到新）；不影响前台展示顺序
+        $articles = $this->articleRows();
+        usort($articles, static function (array $a, array $b): int {
+            $topA = (int) ($a['isTop'] ?? 0);
+            $topB = (int) ($b['isTop'] ?? 0);
+            if ($topA !== $topB) {
+                return $topB <=> $topA;
+            }
+            return strcmp((string) ($a['createTime'] ?? ''), (string) ($b['createTime'] ?? ''));
+        });
+        foreach ($articles as $article) {
             if (($article['status'] ?? '') !== 'published') {
                 continue;
             }
-            // sitemap 文章按发布时间（createTime）倒序，lastmod 与排序依据保持一致
+            // lastmod 与排序依据（发布时间）保持一致
             $lastmod = (string) ($article['createTime'] ?? '');
             if ($lastmod === '') {
                 $lastmod = (string) ($article['updateTime'] ?? '');
