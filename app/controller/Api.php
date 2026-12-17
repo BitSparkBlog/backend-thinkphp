@@ -1659,9 +1659,10 @@ class Api extends BaseController
             if (($article['status'] ?? '') !== 'published') {
                 continue;
             }
-            $lastmod = (string) ($article['updateTime'] ?? '');
+            // sitemap 文章按发布时间（createTime）倒序，lastmod 与排序依据保持一致
+            $lastmod = (string) ($article['createTime'] ?? '');
             if ($lastmod === '') {
-                $lastmod = (string) ($article['createTime'] ?? '');
+                $lastmod = (string) ($article['updateTime'] ?? '');
             }
             $groups['article'][] = [
                 'loc' => $siteUrl . '/article/' . rawurlencode((string) $article['id']),
